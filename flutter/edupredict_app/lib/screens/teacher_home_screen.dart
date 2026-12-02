@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
+import 'package:file_picker/file_picker.dart';
 import 'prediction_dashboard_screen.dart';
 import 'auth_screen.dart';
 import '../services/backend_service.dart';
@@ -255,7 +256,13 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
     String selectedSubject = "Data Structures & Algorithms";
     final textController = TextEditingController();
     bool isUploading = false;
+    bool isUploadingPdf = false;
     bool isLoadingText = true;
+    bool appendPdfToText = true;
+    String? uploadedPdfName;
+    int? uploadedPdfChunks;
+    String? pdfStatusMessage;
+    bool pdfStatusIsError = false;
 
     showModalBottomSheet(
       context: context,
@@ -267,14 +274,21 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
         return StatefulBuilder(
           builder: (context, setModalState) {
             void loadGuidelineForSubject(String subject) async {
-              setModalState(() => isLoadingText = true);
+              setModalState(() {
+                isLoadingText = true;
+                pdfStatusMessage = null;
+              });
               try {
                 final doc = await _firestore.collection('subject_guidelines').doc(subject).get();
                 if (doc.exists) {
                   final data = doc.data();
                   textController.text = data?['textContent'] ?? data?['text'] ?? '';
+                  uploadedPdfName = data?['filename'] as String?;
+                  uploadedPdfChunks = (data?['chunksCount'] as num?)?.toInt();
                 } else {
                   textController.text = '';
+                  uploadedPdfName = null;
+                  uploadedPdfChunks = null;
                 }
               } catch (_) {}
               if (context.mounted) {
@@ -282,7 +296,108 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
               }
             }
 
-            if (isLoadingText && textController.text.isEmpty) {
+            Future<void> pickAndUploadPdf() async {
+              try {
+                final result = await FilePicker.platform.pickFiles(
+                  type: FileType.custom,
+                  allowedExtensions: ['pdf'],
+                  withData: true,
+                );
+
+                if (result == null || result.files.isEmpty) return;
+                final pickedFile = result.files.first;
+                final bytes = pickedFile.bytes;
+                if (bytes == null || bytes.isEmpty) {
+                  setModalState(() {
+                    pdfStatusMessage = 'Could not read selected PDF bytes. Please try another file.';
+                    pdfStatusIsError = true;
+                  });
+                  return;
+                }
+
+                setModalState(() {
+                  isUploadingPdf = true;
+                  pdfStatusMessage = null;
+                  pdfStatusIsError = false;
+                });
+
+                final shouldAppend = appendPdfToText && textController.text.trim().isNotEmpty;
+                final uri = Uri.parse('${BackendService.url}/upload-guidelines-pdf');
+                final request = http.MultipartRequest('POST', uri)
+                  ..fields['subject'] = selectedSubject
+                  ..fields['append'] = shouldAppend.toString()
+                  ..files.add(
+                    http.MultipartFile.fromBytes(
+                      'file',
+                      bytes,
+                      filename: pickedFile.name,
+                    ),
+                  );
+
+                final streamedResponse = await request.send().timeout(const Duration(seconds: 30));
+                final response = await http.Response.fromStream(streamedResponse);
+
+                if (response.statusCode == 200) {
+                  final resJson = jsonDecode(response.body) as Map<String, dynamic>;
+                  final extractedText = (resJson['extracted_text'] ?? '').toString().trim();
+                  final ingestion = resJson['ingestion'] as Map<String, dynamic>?;
+                  final chunksIndexed = (ingestion?['chunks_indexed'] as num?)?.toInt() ?? 0;
+
+                  String updatedText = extractedText;
+                  if (shouldAppend && textController.text.trim().isNotEmpty && extractedText.isNotEmpty) {
+                    updatedText = '${textController.text.trim()}\n\n$extractedText';
+                  }
+
+                  if (updatedText.isNotEmpty) {
+                    textController.text = updatedText;
+                    await _firestore.collection('subject_guidelines').doc(selectedSubject).set({
+                      'subject': selectedSubject,
+                      'textContent': updatedText,
+                      'text': updatedText,
+                      'filename': pickedFile.name,
+                      'chunksCount': chunksIndexed,
+                      'updatedAt': FieldValue.serverTimestamp(),
+                    }, SetOptions(merge: true));
+                  }
+
+                  if (context.mounted) {
+                    setModalState(() {
+                      uploadedPdfName = pickedFile.name;
+                      uploadedPdfChunks = chunksIndexed;
+                      pdfStatusMessage = 'PDF "${pickedFile.name}" indexed ($chunksIndexed vectors added)!';
+                      pdfStatusIsError = false;
+                    });
+                  }
+                } else {
+                  String errDetail = 'Server returned ${response.statusCode}';
+                  try {
+                    final errJson = jsonDecode(response.body);
+                    if (errJson is Map && errJson['detail'] != null) {
+                      errDetail = errJson['detail'].toString();
+                    }
+                  } catch (_) {}
+                  if (context.mounted) {
+                    setModalState(() {
+                      pdfStatusMessage = errDetail;
+                      pdfStatusIsError = true;
+                    });
+                  }
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  setModalState(() {
+                    pdfStatusMessage = 'PDF upload failed: $e';
+                    pdfStatusIsError = true;
+                  });
+                }
+              } finally {
+                if (context.mounted) {
+                  setModalState(() => isUploadingPdf = false);
+                }
+              }
+            }
+
+            if (isLoadingText && textController.text.isEmpty && uploadedPdfName == null) {
               loadGuidelineForSubject(selectedSubject);
             }
 
@@ -312,7 +427,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'Enter university curriculum rules, syllabus weightage, or remedial policies for this subject.',
+                      'Enter curriculum rules directly below, or import a PDF document as an add-on.',
                       style: TextStyle(fontSize: 13, color: Colors.grey),
                     ),
                     const SizedBox(height: 16),
@@ -336,7 +451,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                         padding: EdgeInsets.symmetric(vertical: 24),
                         child: Center(child: CircularProgressIndicator()),
                       )
-                    else
+                    else ...[
                       TextField(
                         controller: textController,
                         maxLines: 5,
@@ -345,6 +460,128 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                           icon: Icons.edit_note,
                         ),
                       ),
+                      const SizedBox(height: 12),
+
+                      // Optional Add-on PDF Upload Section
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF154486).withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: const Color(0xFF154486).withValues(alpha: 0.2),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: const [
+                                Icon(Icons.picture_as_pdf_outlined, color: Color(0xFF154486), size: 18),
+                                SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Add-on: Import & Index PDF Syllabus',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF154486),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (uploadedPdfName != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                uploadedPdfChunks != null
+                                    ? 'Linked PDF: $uploadedPdfName ($uploadedPdfChunks chunks)'
+                                    : 'Linked PDF: $uploadedPdfName',
+                                style: const TextStyle(fontSize: 12, color: Colors.black87, fontWeight: FontWeight.w500),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                            const SizedBox(height: 4),
+                            InkWell(
+                              onTap: () => setModalState(() => appendPdfToText = !appendPdfToText),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    height: 24,
+                                    width: 24,
+                                    child: Checkbox(
+                                      value: appendPdfToText,
+                                      activeColor: const Color(0xFF154486),
+                                      onChanged: (val) {
+                                        setModalState(() => appendPdfToText = val ?? true);
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const Expanded(
+                                    child: Text(
+                                      'Append extracted PDF text to existing guidelines',
+                                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF154486),
+                                  side: const BorderSide(color: Color(0xFF154486)),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                                ),
+                                icon: isUploadingPdf
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.upload_file, size: 18),
+                                label: Text(
+                                  isUploadingPdf ? 'EXTRACTING & INDEXING PDF...' : 'CHOOSE & UPLOAD PDF (.pdf)',
+                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                ),
+                                onPressed: (isUploading || isUploadingPdf || isLoadingText)
+                                    ? null
+                                    : pickAndUploadPdf,
+                              ),
+                            ),
+                            if (pdfStatusMessage != null) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    pdfStatusIsError ? Icons.error_outline : Icons.check_circle_outline,
+                                    size: 16,
+                                    color: pdfStatusIsError ? Colors.red.shade700 : Colors.green.shade700,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      pdfStatusMessage!,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: pdfStatusIsError ? Colors.red.shade700 : Colors.green.shade700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     SizedBox(
                       width: double.infinity,
@@ -363,13 +600,13 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
                           ),
                         ),
-                        onPressed: isUploading || isLoadingText
+                        onPressed: isUploading || isUploadingPdf || isLoadingText
                             ? null
                             : () async {
                                 final text = textController.text.trim();
                                 if (text.isEmpty) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Please enter guideline text.')),
+                                    const SnackBar(content: Text('Please enter guideline text or upload a PDF.')),
                                   );
                                   return;
                                 }

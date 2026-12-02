@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 # pyrefly: ignore [missing-import]
 from pydantic import BaseModel, Field
 from recommendation_engine import generate_recommendations
-from rag_engine import index_document_text, parse_pdf_bytes, _SUBJECT_CHUNKS
+from rag_engine import index_document_text, parse_pdf_bytes, _SUBJECT_CHUNKS, _normalize_subject
 from vector_store import vector_store
 
 # Firebase Admin Imports
@@ -336,7 +336,6 @@ async def upload_subject_guidelines(
         raise HTTPException(status_code=400, detail="No valid text or document content provided.")
 
     index_document_text(subject, content.strip(), append=False)
-    vector_store.add_document(subject, content.strip(), source_filename="manual_text_entry")
 
     if db is not None:
         try:
@@ -358,13 +357,15 @@ async def upload_subject_guidelines(
 @app.post("/upload-guidelines-pdf")
 async def upload_guidelines_pdf(
     subject: str = Form("Data Structures & Algorithms"),
+    append: bool = Form(False),
     file: UploadFile = File(...)
 ):
     """
     RAG Pipeline: PDF Ingestion -> Text Extraction -> Header/Divider Filtering ->
     Semantic Dense Embeddings -> Persistent Vector Storage.
     """
-    if not file.filename.lower().endswith(".pdf"):
+    filename = file.filename or "curriculum.pdf"
+    if not filename.lower().endswith(".pdf"):
         raise HTTPException(status_code=400, detail="Invalid file format. Please upload a .pdf document.")
 
     try:
@@ -372,23 +373,41 @@ async def upload_guidelines_pdf(
         if not pdf_bytes:
             raise HTTPException(status_code=400, detail="Uploaded PDF file is empty.")
 
-        # Ingest PDF into Vector Store
+        norm_subj = _normalize_subject(subject)
+
+        # Ingest PDF into Vector Store once (extracts text, chunks, embeds, persists)
         ingest_result = vector_store.ingest_pdf(
-            subject=subject,
+            subject=norm_subj,
             pdf_bytes=pdf_bytes,
-            filename=file.filename
+            filename=filename,
+            append=append
         )
 
-        # Sync with in-memory guidelines cache and Firestore
-        extracted_text = vector_store.parse_pdf(pdf_bytes)
-        index_document_text(subject, extracted_text, append=False)
+        extracted_text = ingest_result.pop("extracted_text", "").strip()
+        if not extracted_text or ingest_result.get("chunks_indexed", 0) == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="No valid readable guidelines found in the PDF. Ensure the PDF contains selectable text (not scanned images)."
+            )
+
+        # Sync in-memory RAG chunk cache without duplicating VectorStore indexing
+        index_document_text(norm_subj, extracted_text, append=append, sync_vector_store=False)
 
         if db is not None:
             try:
-                db.collection("subject_guidelines").document(subject).set({
+                doc_ref = db.collection("subject_guidelines").document(subject)
+                saved_text = extracted_text
+                if append:
+                    existing_doc = doc_ref.get()
+                    if existing_doc.exists:
+                        old_text = (existing_doc.to_dict() or {}).get("text", "").strip()
+                        if old_text:
+                            saved_text = f"{old_text}\n\n{extracted_text}"
+                doc_ref.set({
                     "subject": subject,
-                    "text": extracted_text.strip(),
-                    "filename": file.filename,
+                    "text": saved_text,
+                    "textContent": saved_text,
+                    "filename": filename,
                     "chunksCount": ingest_result.get("chunks_indexed", 0),
                     "lastUpdated": firestore.SERVER_TIMESTAMP
                 }, merge=True)
@@ -398,8 +417,11 @@ async def upload_guidelines_pdf(
         return {
             "status": "success",
             "message": f"Successfully ingested and indexed PDF guidelines for '{subject}'.",
+            "extracted_text": extracted_text,
             "ingestion": ingest_result
         }
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"PDF upload processing error: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to process and index PDF: {str(e)}")

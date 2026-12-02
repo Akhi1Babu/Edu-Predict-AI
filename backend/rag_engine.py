@@ -124,22 +124,27 @@ def initialize_rag():
         print(f"VectorStore init notice: {vs_err}")
 
 
-def index_document_text(subject: str, text: str, append: bool = False):
+def index_document_text(subject: str, text: str, append: bool = False, sync_vector_store: bool = True):
     """Indexes text content for a subject, replacing defaults with teacher's custom guidelines."""
     initialize_rag()
     norm_subj = _normalize_subject(subject)
     new_chunks = _chunk_text(text)
     if append and norm_subj in _SUBJECT_CHUNKS:
-        _SUBJECT_CHUNKS[norm_subj].extend(new_chunks)
+        existing = set(_SUBJECT_CHUNKS[norm_subj])
+        for c in new_chunks:
+            if c not in existing:
+                _SUBJECT_CHUNKS[norm_subj].append(c)
+                existing.add(c)
     else:
         _SUBJECT_CHUNKS[norm_subj] = new_chunks
     _CUSTOM_SUBJECTS.add(norm_subj)
     print(f"RAG Engine: Indexed {len(new_chunks)} custom chunks for subject '{norm_subj}'.")
-    try:
-        from vector_store import vector_store
-        vector_store.add_document(norm_subj, text, source_filename="text_input")
-    except Exception as vs_err:
-        print(f"VectorStore index notice: {vs_err}")
+    if sync_vector_store:
+        try:
+            from vector_store import vector_store
+            vector_store.add_document(norm_subj, text, source_filename="text_input", append=append)
+        except Exception as vs_err:
+            print(f"VectorStore index notice: {vs_err}")
 
 
 def parse_pdf_bytes(pdf_bytes: bytes) -> str:

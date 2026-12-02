@@ -151,20 +151,28 @@ class VectorStore:
             vec = vec / norm
         return vec.tolist()
 
-    def add_document(self, subject: str, text: str, source_filename: str = "manual_entry") -> int:
+    def add_document(self, subject: str, text: str, source_filename: str = "manual_entry", append: bool = False) -> int:
         """
         Chunks text, indexes vectors, and saves to persistent store.
-        Replaces existing custom chunks for this subject to ensure fresh guidelines.
+        Replaces existing custom chunks for this subject unless append=True.
         """
         chunks = self.chunk_text(text)
         if not chunks:
             return 0
 
-        # Remove previous custom chunks for this specific subject to allow clean updates
-        self.documents = [d for d in self.documents if d.get("subject") != subject]
+        if not append:
+            # Remove previous custom chunks for this specific subject to allow clean updates
+            self.documents = [d for d in self.documents if d.get("subject") != subject]
+            existing_texts = set()
+        else:
+            existing_texts = {d.get("text") for d in self.documents if d.get("subject") == subject}
 
         timestamp = datetime.utcnow().isoformat()
+        added_count = 0
         for i, chunk in enumerate(chunks):
+            if chunk in existing_texts:
+                continue
+            existing_texts.add(chunk)
             doc_entry = {
                 "id": f"{subject}_{i}_{int(datetime.utcnow().timestamp())}",
                 "subject": subject,
@@ -176,6 +184,7 @@ class VectorStore:
                 }
             }
             self.documents.append(doc_entry)
+            added_count += 1
 
         # Re-compute vocabulary, IDF, and update embeddings for all documents
         self._build_vocab_and_idf()
@@ -183,19 +192,20 @@ class VectorStore:
             doc["vector"] = self._embed(doc["text"])
 
         self.save()
-        print(f"[VectorStore] Indexed {len(chunks)} chunks for '{subject}' (Source: {source_filename}).")
-        return len(chunks)
+        print(f"[VectorStore] Indexed {added_count} chunks for '{subject}' (Source: {source_filename}, append={append}).")
+        return added_count
 
-    def ingest_pdf(self, subject: str, pdf_bytes: bytes, filename: str = "curriculum.pdf") -> Dict[str, Any]:
+    def ingest_pdf(self, subject: str, pdf_bytes: bytes, filename: str = "curriculum.pdf", append: bool = False) -> Dict[str, Any]:
         """Full pipeline: PDF ingestion -> Text extraction -> Chunking -> Vector embedding -> Storage."""
         raw_text = self.parse_pdf(pdf_bytes)
-        chunk_count = self.add_document(subject=subject, text=raw_text, source_filename=filename)
+        chunk_count = self.add_document(subject=subject, text=raw_text, source_filename=filename, append=append)
         return {
             "status": "success",
             "subject": subject,
             "filename": filename,
             "extracted_characters": len(raw_text),
-            "chunks_indexed": chunk_count
+            "chunks_indexed": chunk_count,
+            "extracted_text": raw_text
         }
 
     def search(self, subject: str, query_text: str, predicted_score: float = 75.0, top_k: int = 3) -> List[str]:
