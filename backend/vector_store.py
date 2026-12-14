@@ -76,21 +76,87 @@ class VectorStore:
                 pages_text.append(page_text.strip())
         return "\n\n".join(pages_text)
 
-    def chunk_text(self, text: str) -> List[str]:
-        """Splits document text into valid recommendation sentences/chunks."""
-        raw_lines = re.split(r'[\r\n]+', text.strip())
-        chunks = []
-        for line in raw_lines:
-            line = line.strip()
+    def chunk_text(self, text: str, max_chunk_chars: int = 500) -> List[str]:
+        """
+        Merges soft-wrapped PDF lines, filters headers/metadata, and keeps cohesive
+        paragraphs intact instead of shattering multi-sentence rules into fragments.
+        """
+        raw_lines = text.strip().splitlines()
+        bullet_start = re.compile(r'^(?:[\-\*\•]|\d+[\.\)])\s+')
+
+        continuation_start = re.compile(
+            r'^(?:they|it|this|these|those|he|she|however|otherwise|additionally|furthermore|moreover|also|in addition|consequently|therefore|meanwhile)\b',
+            re.IGNORECASE,
+        )
+
+        # Step 1: Filter out headers/dividers and rejoin soft-wrapped PDF lines & continuations
+        merged_blocks: List[str] = []
+        for raw_line in raw_lines:
+            line = raw_line.strip()
             if not line:
+                # Blank line breaks paragraph continuity
+                if merged_blocks and merged_blocks[-1] != "":
+                    merged_blocks.append("")
                 continue
-            # Split line into sentences if it is a large paragraph
-            sentences = re.split(r'(?<=[.!?])\s+', line)
+
+            cleaned_preview = re.sub(r'^[\s\-\*\•\d\.\)\:]+', '', line).strip()
+            # Drop obvious headers/dividers early before merging
+            if re.match(r'^[=\-_*#~]{3,}$', line) or re.match(
+                r'^(module|chapter|unit|section|part)\s+\d+[\s\:\-]', cleaned_preview, re.IGNORECASE
+            ) or re.match(
+                r'^(department of|faculty of|university of|course code|syllabus|curriculum|academic year)[\s\:\-]',
+                cleaned_preview,
+                re.IGNORECASE,
+            ) or (cleaned_preview.endswith(':') and len(cleaned_preview.split()) < 15) or (
+                cleaned_preview.isupper() and len(cleaned_preview.split()) <= 12 and not cleaned_preview.endswith('.')
+            ):
+                if merged_blocks and merged_blocks[-1] != "":
+                    merged_blocks.append("")
+                continue
+
+            is_new_bullet = bool(bullet_start.match(line))
+            prev = merged_blocks[-1] if merged_blocks else ""
+            should_merge = False
+            if prev != "" and not is_new_bullet and (len(prev) + 1 + len(line)) <= max_chunk_chars:
+                if not re.search(r'[.!?]$', prev):
+                    should_merge = True
+                elif continuation_start.match(line) or len(prev) < 110 or len(line) < 110:
+                    should_merge = True
+
+            if should_merge:
+                merged_blocks[-1] = f"{prev} {line}"
+            else:
+                merged_blocks.append(line)
+
+        # Step 2: Keep cohesive paragraphs intact; only split oversized blocks (> max_chunk_chars)
+        chunks: List[str] = []
+        for block in merged_blocks:
+            block = re.sub(r'^[\s\-\*\•\d\.\)\:]+', '', block).strip()
+            if not block:
+                continue
+            if len(block) <= max_chunk_chars:
+                if is_valid_chunk(block) and block not in chunks:
+                    chunks.append(block)
+                continue
+
+            # Split large multi-topic paragraphs into ~350-500 char windows on sentence boundaries
+            sentences = [
+                re.sub(r'^[\s\-\*\•\d\.\)\:]+', '', s).strip()
+                for s in re.split(r'(?<=[.!?])\s+', block)
+                if s.strip()
+            ]
+            current = ""
             for s in sentences:
-                s = s.strip()
-                s = re.sub(r'^[\s\-\*\•\d\.\)\:]+', '', s).strip()
-                if s and is_valid_chunk(s):
-                    chunks.append(s)
+                candidate = f"{current} {s}".strip() if current else s
+                if len(candidate) <= max_chunk_chars:
+                    current = candidate
+                else:
+                    if current and is_valid_chunk(current) and current not in chunks:
+                        chunks.append(current)
+                    current = s
+            if current and is_valid_chunk(current) and current not in chunks:
+                chunks.append(current)
+
         return chunks if chunks else [c.strip() for c in raw_lines if is_valid_chunk(c)]
 
     def _tokenize(self, text: str) -> List[str]:
@@ -210,7 +276,8 @@ class VectorStore:
 
     def search(self, subject: str, query_text: str, predicted_score: float = 75.0, top_k: int = 3) -> List[str]:
         """
-        Cosine similarity search over stored vectors with score consistency checks.
+        Cosine similarity search with Maximal Marginal Relevance (MMR) diversity
+        so returned recommendations cover distinct topics rather than fragments of one point.
         """
         subject_docs = [d for d in self.documents if d.get("subject") == subject]
         if not subject_docs:
@@ -224,34 +291,49 @@ class VectorStore:
         if len(query_vec) == 0 or np.linalg.norm(query_vec) == 0:
             return [d["text"] for d in subject_docs[:top_k]]
 
-        scored_candidates = []
+        candidates = []
         for doc in subject_docs:
             doc_vec = np.array(doc.get("vector") or [], dtype=np.float32)
             if len(doc_vec) == len(query_vec) and np.linalg.norm(doc_vec) > 0:
                 similarity = float(np.dot(query_vec, doc_vec))
             else:
                 similarity = 0.0
-            scored_candidates.append((similarity, doc["text"]))
+                doc_vec = np.zeros_like(query_vec)
+            candidates.append((similarity, doc["text"], doc_vec))
 
-        # Sort descending by cosine similarity
-        scored_candidates.sort(key=lambda x: x[0], reverse=True)
+        # Sort descending by query cosine similarity
+        candidates.sort(key=lambda x: x[0], reverse=True)
 
-        results = []
-        for sim, text in scored_candidates:
-            if text not in results and self._is_consistent_with_score(text, predicted_score):
-                results.append(text)
-            if len(results) >= top_k:
-                break
+        consistent = [c for c in candidates if self._is_consistent_with_score(c[1], predicted_score)]
+        pool = consistent if len(consistent) >= top_k else candidates
 
-        # Fallback if filtered list is too short
-        if len(results) < top_k:
-            for sim, text in scored_candidates:
-                if text not in results:
-                    results.append(text)
-                if len(results) >= top_k:
-                    break
+        # MMR greedy selection (lambda=0.7 relevance, 0.3 diversity) + duplicate suppression
+        selected_texts: List[str] = []
+        selected_vecs: List[np.ndarray] = []
+        remaining = list(pool)
 
-        return results
+        while remaining and len(selected_texts) < top_k:
+            if not selected_vecs:
+                best = remaining.pop(0)
+            else:
+                best_idx = 0
+                best_mmr = float("-inf")
+                for idx, (q_sim, text, vec) in enumerate(remaining):
+                    max_dup_sim = max(float(np.dot(vec, sv)) for sv in selected_vecs)
+                    # Penalize near-duplicate chunks heavily
+                    mmr_score = (0.7 * q_sim) - (0.3 * max_dup_sim)
+                    if max_dup_sim > 0.65:
+                        mmr_score -= 0.5
+                    if mmr_score > best_mmr:
+                        best_mmr = mmr_score
+                        best_idx = idx
+                best = remaining.pop(best_idx)
+
+            if best[1] not in selected_texts:
+                selected_texts.append(best[1])
+                selected_vecs.append(best[2])
+
+        return selected_texts
 
     def _is_consistent_with_score(self, chunk: str, score: float) -> bool:
         lower = chunk.lower()

@@ -72,27 +72,19 @@ def is_valid_recommendation_chunk(text: str) -> bool:
     return True
 
 
-def _chunk_text(text: str, chunk_size: int = 250) -> list[str]:
-    """Splits document text into clean, individual recommendation sentences, filtering headers and metadata."""
-    raw_lines = re.split(r'[\r\n]+', text.strip())
-    chunks = []
-
-    for line in raw_lines:
-        line = line.strip()
-        if not line:
-            continue
-        line = re.sub(r'^[\s\-\*\•\d\.\)\:]+', '', line).strip()
-        if not line:
-            continue
-
-        sentences = re.split(r'(?<=[.!?]) +', line)
-        for s in sentences:
-            s = s.strip()
-            s = re.sub(r'^[\s\-\*\•\d\.\)\:]+', '', s).strip()
-            if s and is_valid_recommendation_chunk(s):
-                chunks.append(s)
-
-    return chunks if chunks else [c.strip() for c in raw_lines if is_valid_recommendation_chunk(c)]
+def _chunk_text(text: str, chunk_size: int = 500) -> list[str]:
+    """Splits document text into cohesive, filtered recommendation chunks via VectorStore chunker."""
+    try:
+        from vector_store import vector_store
+        return vector_store.chunk_text(text, max_chunk_chars=chunk_size)
+    except Exception:
+        raw_lines = re.split(r'[\r\n]+', text.strip())
+        chunks = []
+        for line in raw_lines:
+            cleaned = re.sub(r'^[\s\-\*\•\d\.\)\:]+', '', line.strip()).strip()
+            if cleaned and is_valid_recommendation_chunk(cleaned) and cleaned not in chunks:
+                chunks.append(cleaned)
+        return chunks
 
 
 def _normalize_subject(subject: str) -> str:
@@ -269,11 +261,11 @@ def retrieve_university_guidelines(subject: str, student_data: dict, predicted_s
 
     query_str = " ".join(query_parts) if query_parts else "core fundamentals practice exercises structured revision problem solving"
 
-    # Query persistent VectorStore first
+    # Query persistent VectorStore first (includes MMR diversity + score consistency)
     try:
         from vector_store import vector_store
         vs_results = vector_store.search(norm_subj, query_str, predicted_score=predicted_score, top_k=top_k)
-        if vs_results and len(vs_results) >= top_k:
+        if vs_results:
             return vs_results
     except Exception as vs_err:
         print(f"VectorStore search fallback notice: {vs_err}")
@@ -290,26 +282,40 @@ def retrieve_university_guidelines(subject: str, student_data: dict, predicted_s
         query_vector = vectorizer.transform([query_str])
 
         similarities = cosine_similarity(query_vector, chunk_vectors).flatten()
-        top_indices = similarities.argsort()[::-1]
+        pairwise_sim = cosine_similarity(chunk_vectors)
+        top_indices = list(similarities.argsort()[::-1])
 
-        results = []
-        # Pass 1: Filter for valid chunks that do not contradict the student's score
-        for idx in top_indices:
-            candidate = cleaned_chunks[idx]
-            if candidate not in results and is_valid_recommendation_chunk(candidate) and is_consistent_with_score(candidate, predicted_score):
-                results.append(candidate)
-            if len(results) >= top_k:
-                break
+        consistent_indices = [
+            idx for idx in top_indices
+            if is_valid_recommendation_chunk(cleaned_chunks[idx])
+            and is_consistent_with_score(cleaned_chunks[idx], predicted_score)
+        ]
+        pool = consistent_indices if len(consistent_indices) >= top_k else [
+            idx for idx in top_indices if is_valid_recommendation_chunk(cleaned_chunks[idx])
+        ]
 
-        # Pass 2: Fallback if needed to reach top_k
-        if len(results) < top_k:
-            for idx in top_indices:
-                candidate = cleaned_chunks[idx]
-                if candidate not in results and is_valid_recommendation_chunk(candidate):
-                    results.append(candidate)
-                if len(results) >= top_k:
-                    break
+        # MMR selection to prevent selecting overlapping fragments of the same point
+        selected_indices = []
+        remaining = list(pool)
+        while remaining and len(selected_indices) < top_k:
+            if not selected_indices:
+                best_idx = remaining.pop(0)
+            else:
+                best_pos = 0
+                best_mmr = float("-inf")
+                for pos, idx in enumerate(remaining):
+                    max_dup = max(float(pairwise_sim[idx, s_idx]) for s_idx in selected_indices)
+                    mmr_score = (0.7 * float(similarities[idx])) - (0.3 * max_dup)
+                    if max_dup > 0.65:
+                        mmr_score -= 0.5
+                    if mmr_score > best_mmr:
+                        best_mmr = mmr_score
+                        best_pos = pos
+                best_idx = remaining.pop(best_pos)
+            if cleaned_chunks[best_idx] not in [cleaned_chunks[i] for i in selected_indices]:
+                selected_indices.append(best_idx)
 
+        results = [cleaned_chunks[i] for i in selected_indices]
         return results if results else cleaned_chunks[:top_k]
     except Exception as e:
         print(f"RAG retrieval error: {e}")

@@ -21,18 +21,27 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
   final List<String> _subjects = [
     "Data Structures & Algorithms",
     "Artificial Intelligence",
-    "Cloud Computing"
+    "Cloud Computing",
   ];
 
-  void _showAcademicFormDialog(BuildContext context, String studentId, Map<String, dynamic>? existingDocData) {
+  void _showAcademicFormDialog(
+    BuildContext context,
+    String studentId,
+    Map<String, dynamic>? existingDocData,
+  ) {
     String selectedSubject = "Data Structures & Algorithms";
 
-    final subjectRecords = (existingDocData?['subjectRecords'] as Map<String, dynamic>?) ?? {};
-    final tInputs = subjectRecords[selectedSubject]?['teacherInputs'] as Map<String, dynamic>?;
+    final subjectRecords =
+        (existingDocData?['subjectRecords'] as Map<String, dynamic>?) ?? {};
+    final tInputs =
+        subjectRecords[selectedSubject]?['teacherInputs']
+            as Map<String, dynamic>?;
 
     double attendance = (tInputs?['Attendance'] ?? 85.0).toDouble();
-    double previousScore = (tInputs?['Previous_Scores_Semester_Wise'] ?? 75.0).toDouble();
-    double participation = (tInputs?['Class_Participation_Score'] ?? 8.0).toDouble();
+    double previousScore = (tInputs?['Previous_Scores_Semester_Wise'] ?? 75.0)
+        .toDouble();
+    double participation = (tInputs?['Class_Participation_Score'] ?? 8.0)
+        .toDouble();
     int tutoringSessions = tInputs?['Tutoring_Sessions'] ?? 1;
 
     final formKey = GlobalKey<FormState>();
@@ -62,12 +71,20 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                     children: [
                       Row(
                         children: const [
-                          Icon(Icons.edit_note, color: Color(0xFF154486), size: 26),
+                          Icon(
+                            Icons.edit_note,
+                            color: Color(0xFF154486),
+                            size: 26,
+                          ),
                           SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               'Update Student Academic Record',
-                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF154486)),
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF154486),
+                              ),
                             ),
                           ),
                         ],
@@ -80,16 +97,30 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                           label: 'Select Subject',
                           icon: Icons.book_outlined,
                         ),
-                        items: _subjects.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                        items: _subjects
+                            .map(
+                              (s) => DropdownMenuItem(value: s, child: Text(s)),
+                            )
+                            .toList(),
                         onChanged: (val) {
                           if (val != null) {
                             setModalState(() {
                               selectedSubject = val;
-                              final subjTData = subjectRecords[selectedSubject]?['teacherInputs'] as Map<String, dynamic>?;
-                              attendance = (subjTData?['Attendance'] ?? 85.0).toDouble();
-                              previousScore = (subjTData?['Previous_Scores_Semester_Wise'] ?? 75.0).toDouble();
-                              participation = (subjTData?['Class_Participation_Score'] ?? 8.0).toDouble();
-                              tutoringSessions = subjTData?['Tutoring_Sessions'] ?? 1;
+                              final subjTData =
+                                  subjectRecords[selectedSubject]?['teacherInputs']
+                                      as Map<String, dynamic>?;
+                              attendance = (subjTData?['Attendance'] ?? 85.0)
+                                  .toDouble();
+                              previousScore =
+                                  (subjTData?['Previous_Scores_Semester_Wise'] ??
+                                          75.0)
+                                      .toDouble();
+                              participation =
+                                  (subjTData?['Class_Participation_Score'] ??
+                                          8.0)
+                                      .toDouble();
+                              tutoringSessions =
+                                  subjTData?['Tutoring_Sessions'] ?? 1;
                             });
                           }
                         },
@@ -104,7 +135,10 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                           icon: Icons.fact_check_outlined,
                         ),
                         keyboardType: TextInputType.number,
-                        validator: (val) => val == null || double.tryParse(val) == null ? 'Enter valid attendance' : null,
+                        validator: (val) =>
+                            val == null || double.tryParse(val) == null
+                            ? 'Enter valid attendance'
+                            : null,
                         onSaved: (val) => attendance = double.parse(val!),
                       ),
                       const SizedBox(height: 12),
@@ -116,7 +150,10 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                           icon: Icons.grade_outlined,
                         ),
                         keyboardType: TextInputType.number,
-                        validator: (val) => val == null || double.tryParse(val) == null ? 'Enter valid score' : null,
+                        validator: (val) =>
+                            val == null || double.tryParse(val) == null
+                            ? 'Enter valid score'
+                            : null,
                         onSaved: (val) => previousScore = double.parse(val!),
                       ),
                       const SizedBox(height: 12),
@@ -128,7 +165,10 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                           icon: Icons.star_outline,
                         ),
                         keyboardType: TextInputType.number,
-                        validator: (val) => val == null || double.tryParse(val) == null ? 'Enter valid score' : null,
+                        validator: (val) =>
+                            val == null || double.tryParse(val) == null
+                            ? 'Enter valid score'
+                            : null,
                         onSaved: (val) => participation = double.parse(val!),
                       ),
                       const SizedBox(height: 12),
@@ -141,7 +181,10 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                         ),
                         items: List.generate(
                           11,
-                          (idx) => DropdownMenuItem(value: idx, child: Text('$idx sessions/month')),
+                          (idx) => DropdownMenuItem(
+                            value: idx,
+                            child: Text('$idx sessions/month'),
+                          ),
                         ),
                         onChanged: (val) {
                           if (val != null) {
@@ -157,7 +200,9 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF154486),
                             elevation: 4,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
                           ),
                           onPressed: () async {
                             if (!formKey.currentState!.validate()) return;
@@ -171,63 +216,94 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                               'Tutoring_Sessions': tutoringSessions,
                             };
 
-                            await _firestore.collection('student_records').doc(studentId).set({
-                              'subjectRecords': {
-                                selectedSubject: {
-                                  'teacherInputs': teacherInputs,
-                                }
-                              },
-                              'lastUpdatedByTeacher': FieldValue.serverTimestamp(),
-                            }, SetOptions(merge: true));
-
-                            // Trigger Backend Sync
-                            try {
-                              final guidelinesDocs = await _firestore.collection('subject_guidelines').get();
-                              final guidelinesMap = <String, String>{};
-                              for (final gDoc in guidelinesDocs.docs) {
-                                final gData = gDoc.data();
-                                final gText = gData['textContent'] ?? gData['text'];
-                                if (gText != null && gText.toString().trim().isNotEmpty) {
-                                  guidelinesMap[gDoc.id] = gText.toString().trim();
-                                }
-                              }
-
-                              final response = await http.post(
-                                Uri.parse('${BackendService.url}/sync-prediction/$studentId'),
-                                headers: {'Content-Type': 'application/json'},
-                                body: jsonEncode({
+                            await _firestore
+                                .collection('student_records')
+                                .doc(studentId)
+                                .set({
                                   'subjectRecords': {
                                     selectedSubject: {
                                       'teacherInputs': teacherInputs,
-                                    }
+                                    },
                                   },
-                                  'subjectGuidelines': guidelinesMap,
-                                }),
-                              ).timeout(const Duration(seconds: 15));
+                                  'lastUpdatedByTeacher':
+                                      FieldValue.serverTimestamp(),
+                                }, SetOptions(merge: true));
+
+                            // Trigger Backend Sync
+                            try {
+                              final guidelinesDocs = await _firestore
+                                  .collection('subject_guidelines')
+                                  .get();
+                              final guidelinesMap = <String, String>{};
+                              for (final gDoc in guidelinesDocs.docs) {
+                                final gData = gDoc.data();
+                                final gText =
+                                    gData['textContent'] ?? gData['text'];
+                                if (gText != null &&
+                                    gText.toString().trim().isNotEmpty) {
+                                  guidelinesMap[gDoc.id] = gText
+                                      .toString()
+                                      .trim();
+                                }
+                              }
+
+                              final response = await http
+                                  .post(
+                                    Uri.parse(
+                                      '${BackendService.url}/sync-prediction/$studentId',
+                                    ),
+                                    headers: {
+                                      'Content-Type': 'application/json',
+                                    },
+                                    body: jsonEncode({
+                                      'subjectRecords': {
+                                        selectedSubject: {
+                                          'teacherInputs': teacherInputs,
+                                        },
+                                      },
+                                      'subjectGuidelines': guidelinesMap,
+                                    }),
+                                  )
+                                  .timeout(const Duration(seconds: 30));
                               if (response.statusCode == 200) {
                                 final resJson = jsonDecode(response.body);
                                 final predictionData = resJson['prediction'];
                                 if (predictionData != null) {
-                                  await _firestore.collection('student_records').doc(studentId).set({
-                                    'prediction': predictionData,
-                                  }, SetOptions(merge: true));
+                                  await _firestore
+                                      .collection('student_records')
+                                      .doc(studentId)
+                                      .set({
+                                        'prediction': predictionData,
+                                      }, SetOptions(merge: true));
                                 }
                                 if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Updated $selectedSubject record and re-evaluated successfully!')),
+                                    SnackBar(
+                                      content: Text(
+                                        'Updated $selectedSubject record and re-evaluated successfully!',
+                                      ),
+                                    ),
                                   );
                                 }
                               } else {
                                 if (context.mounted) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Sync failed: Server returned status ${response.statusCode}')),
+                                    SnackBar(
+                                      content: Text(
+                                        'Sync failed: Server returned status ${response.statusCode}',
+                                      ),
+                                    ),
                                   );
                                 }
                               }
                             } catch (e) {
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Failed to connect to backend: $e')),
+                                  SnackBar(
+                                    content: Text(
+                                      'Failed to connect to backend: $e',
+                                    ),
+                                  ),
                                 );
                               }
                             }
@@ -236,7 +312,11 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                             fit: BoxFit.scaleDown,
                             child: Text(
                               'UPDATE $selectedSubject & RE-EVALUATE',
-                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14,
+                              ),
                             ),
                           ),
                         ),
@@ -279,10 +359,14 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                 pdfStatusMessage = null;
               });
               try {
-                final doc = await _firestore.collection('subject_guidelines').doc(subject).get();
+                final doc = await _firestore
+                    .collection('subject_guidelines')
+                    .doc(subject)
+                    .get();
                 if (doc.exists) {
                   final data = doc.data();
-                  textController.text = data?['textContent'] ?? data?['text'] ?? '';
+                  textController.text =
+                      data?['textContent'] ?? data?['text'] ?? '';
                   uploadedPdfName = data?['filename'] as String?;
                   uploadedPdfChunks = (data?['chunksCount'] as num?)?.toInt();
                 } else {
@@ -309,7 +393,8 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                 final bytes = pickedFile.bytes;
                 if (bytes == null || bytes.isEmpty) {
                   setModalState(() {
-                    pdfStatusMessage = 'Could not read selected PDF bytes. Please try another file.';
+                    pdfStatusMessage =
+                        'Could not read selected PDF bytes. Please try another file.';
                     pdfStatusIsError = true;
                   });
                   return;
@@ -321,8 +406,11 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                   pdfStatusIsError = false;
                 });
 
-                final shouldAppend = appendPdfToText && textController.text.trim().isNotEmpty;
-                final uri = Uri.parse('${BackendService.url}/upload-guidelines-pdf');
+                final shouldAppend =
+                    appendPdfToText && textController.text.trim().isNotEmpty;
+                final uri = Uri.parse(
+                  '${BackendService.url}/upload-guidelines-pdf',
+                );
                 final request = http.MultipartRequest('POST', uri)
                   ..fields['subject'] = selectedSubject
                   ..fields['append'] = shouldAppend.toString()
@@ -334,37 +422,53 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                     ),
                   );
 
-                final streamedResponse = await request.send().timeout(const Duration(seconds: 30));
-                final response = await http.Response.fromStream(streamedResponse);
+                final streamedResponse = await request.send().timeout(
+                  const Duration(seconds: 30),
+                );
+                final response = await http.Response.fromStream(
+                  streamedResponse,
+                );
 
                 if (response.statusCode == 200) {
-                  final resJson = jsonDecode(response.body) as Map<String, dynamic>;
-                  final extractedText = (resJson['extracted_text'] ?? '').toString().trim();
-                  final ingestion = resJson['ingestion'] as Map<String, dynamic>?;
-                  final chunksIndexed = (ingestion?['chunks_indexed'] as num?)?.toInt() ?? 0;
+                  final resJson =
+                      jsonDecode(response.body) as Map<String, dynamic>;
+                  final extractedText = (resJson['extracted_text'] ?? '')
+                      .toString()
+                      .trim();
+                  final ingestion =
+                      resJson['ingestion'] as Map<String, dynamic>?;
+                  final chunksIndexed =
+                      (ingestion?['chunks_indexed'] as num?)?.toInt() ?? 0;
 
                   String updatedText = extractedText;
-                  if (shouldAppend && textController.text.trim().isNotEmpty && extractedText.isNotEmpty) {
-                    updatedText = '${textController.text.trim()}\n\n$extractedText';
+                  if (shouldAppend &&
+                      textController.text.trim().isNotEmpty &&
+                      extractedText.isNotEmpty) {
+                    updatedText =
+                        '${textController.text.trim()}\n\n$extractedText';
                   }
 
                   if (updatedText.isNotEmpty) {
                     textController.text = updatedText;
-                    await _firestore.collection('subject_guidelines').doc(selectedSubject).set({
-                      'subject': selectedSubject,
-                      'textContent': updatedText,
-                      'text': updatedText,
-                      'filename': pickedFile.name,
-                      'chunksCount': chunksIndexed,
-                      'updatedAt': FieldValue.serverTimestamp(),
-                    }, SetOptions(merge: true));
+                    await _firestore
+                        .collection('subject_guidelines')
+                        .doc(selectedSubject)
+                        .set({
+                          'subject': selectedSubject,
+                          'textContent': updatedText,
+                          'text': updatedText,
+                          'filename': pickedFile.name,
+                          'chunksCount': chunksIndexed,
+                          'updatedAt': FieldValue.serverTimestamp(),
+                        }, SetOptions(merge: true));
                   }
 
                   if (context.mounted) {
                     setModalState(() {
                       uploadedPdfName = pickedFile.name;
                       uploadedPdfChunks = chunksIndexed;
-                      pdfStatusMessage = 'PDF "${pickedFile.name}" indexed ($chunksIndexed vectors added)!';
+                      pdfStatusMessage =
+                          'PDF "${pickedFile.name}" indexed ($chunksIndexed vectors added)!';
                       pdfStatusIsError = false;
                     });
                   }
@@ -397,7 +501,9 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
               }
             }
 
-            if (isLoadingText && textController.text.isEmpty && uploadedPdfName == null) {
+            if (isLoadingText &&
+                textController.text.isEmpty &&
+                uploadedPdfName == null) {
               loadGuidelineForSubject(selectedSubject);
             }
 
@@ -415,12 +521,20 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                   children: [
                     Row(
                       children: const [
-                        Icon(Icons.auto_stories, color: Color(0xFF154486), size: 26),
+                        Icon(
+                          Icons.auto_stories,
+                          color: Color(0xFF154486),
+                          size: 26,
+                        ),
                         SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             'Upload University Guidelines (RAG)',
-                            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF154486)),
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF154486),
+                            ),
                           ),
                         ),
                       ],
@@ -437,7 +551,11 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                         label: 'Select Subject',
                         icon: Icons.book_outlined,
                       ),
-                      items: _subjects.map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                      items: _subjects
+                          .map(
+                            (s) => DropdownMenuItem(value: s, child: Text(s)),
+                          )
+                          .toList(),
                       onChanged: (val) {
                         if (val != null) {
                           setModalState(() => selectedSubject = val);
@@ -467,10 +585,14 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                         width: double.infinity,
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF154486).withValues(alpha: 0.05),
+                          color: const Color(
+                            0xFF154486,
+                          ).withValues(alpha: 0.05),
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
-                            color: const Color(0xFF154486).withValues(alpha: 0.2),
+                            color: const Color(
+                              0xFF154486,
+                            ).withValues(alpha: 0.2),
                           ),
                         ),
                         child: Column(
@@ -478,7 +600,11 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                           children: [
                             Row(
                               children: const [
-                                Icon(Icons.picture_as_pdf_outlined, color: Color(0xFF154486), size: 18),
+                                Icon(
+                                  Icons.picture_as_pdf_outlined,
+                                  color: Color(0xFF154486),
+                                  size: 18,
+                                ),
                                 SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
@@ -498,13 +624,19 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                                 uploadedPdfChunks != null
                                     ? 'Linked PDF: $uploadedPdfName ($uploadedPdfChunks chunks)'
                                     : 'Linked PDF: $uploadedPdfName',
-                                style: const TextStyle(fontSize: 12, color: Colors.black87, fontWeight: FontWeight.w500),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.black87,
+                                  fontWeight: FontWeight.w500,
+                                ),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ],
                             const SizedBox(height: 4),
                             InkWell(
-                              onTap: () => setModalState(() => appendPdfToText = !appendPdfToText),
+                              onTap: () => setModalState(
+                                () => appendPdfToText = !appendPdfToText,
+                              ),
                               child: Row(
                                 children: [
                                   SizedBox(
@@ -514,7 +646,9 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                                       value: appendPdfToText,
                                       activeColor: const Color(0xFF154486),
                                       onChanged: (val) {
-                                        setModalState(() => appendPdfToText = val ?? true);
+                                        setModalState(
+                                          () => appendPdfToText = val ?? true,
+                                        );
                                       },
                                     ),
                                   ),
@@ -522,7 +656,10 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                                   const Expanded(
                                     child: Text(
                                       'Append extracted PDF text to existing guidelines',
-                                      style: TextStyle(fontSize: 12, color: Colors.black54),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.black54,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -534,22 +671,39 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                               child: OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: const Color(0xFF154486),
-                                  side: const BorderSide(color: Color(0xFF154486)),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                                  side: const BorderSide(
+                                    color: Color(0xFF154486),
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                    horizontal: 12,
+                                  ),
                                 ),
                                 icon: isUploadingPdf
                                     ? const SizedBox(
                                         width: 16,
                                         height: 16,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
                                       )
                                     : const Icon(Icons.upload_file, size: 18),
                                 label: Text(
-                                  isUploadingPdf ? 'EXTRACTING & INDEXING PDF...' : 'CHOOSE & UPLOAD PDF (.pdf)',
-                                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                  isUploadingPdf
+                                      ? 'EXTRACTING & INDEXING PDF...'
+                                      : 'CHOOSE & UPLOAD PDF (.pdf)',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
-                                onPressed: (isUploading || isUploadingPdf || isLoadingText)
+                                onPressed:
+                                    (isUploading ||
+                                        isUploadingPdf ||
+                                        isLoadingText)
                                     ? null
                                     : pickAndUploadPdf,
                               ),
@@ -560,9 +714,13 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Icon(
-                                    pdfStatusIsError ? Icons.error_outline : Icons.check_circle_outline,
+                                    pdfStatusIsError
+                                        ? Icons.error_outline
+                                        : Icons.check_circle_outline,
                                     size: 16,
-                                    color: pdfStatusIsError ? Colors.red.shade700 : Colors.green.shade700,
+                                    color: pdfStatusIsError
+                                        ? Colors.red.shade700
+                                        : Colors.green.shade700,
                                   ),
                                   const SizedBox(width: 6),
                                   Expanded(
@@ -571,7 +729,9 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                                       style: TextStyle(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
-                                        color: pdfStatusIsError ? Colors.red.shade700 : Colors.green.shade700,
+                                        color: pdfStatusIsError
+                                            ? Colors.red.shade700
+                                            : Colors.green.shade700,
                                       ),
                                     ),
                                   ),
@@ -590,23 +750,40 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                         style: ElevatedButton.styleFrom(
                           backgroundColor: const Color(0xFF154486),
                           elevation: 4,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
                         ),
-                        icon: const Icon(Icons.cloud_upload_outlined, color: Colors.amber, size: 20),
+                        icon: const Icon(
+                          Icons.cloud_upload_outlined,
+                          color: Colors.amber,
+                          size: 20,
+                        ),
                         label: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            isUploading ? 'INDEXING GUIDELINES...' : 'INDEX GUIDELINES FOR $selectedSubject',
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
+                            isUploading
+                                ? 'INDEXING GUIDELINES...'
+                                : 'INDEX GUIDELINES FOR $selectedSubject',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
                           ),
                         ),
-                        onPressed: isUploading || isUploadingPdf || isLoadingText
+                        onPressed:
+                            isUploading || isUploadingPdf || isLoadingText
                             ? null
                             : () async {
                                 final text = textController.text.trim();
                                 if (text.isEmpty) {
                                   ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Please enter guideline text or upload a PDF.')),
+                                    const SnackBar(
+                                      content: Text(
+                                        'Please enter guideline text or upload a PDF.',
+                                      ),
+                                    ),
                                   );
                                   return;
                                 }
@@ -615,33 +792,53 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
 
                                 try {
                                   // 1. Save permanently to Firestore
-                                  await _firestore.collection('subject_guidelines').doc(selectedSubject).set({
-                                    'subject': selectedSubject,
-                                    'textContent': text,
-                                    'text': text,
-                                    'updatedAt': FieldValue.serverTimestamp(),
-                                  }, SetOptions(merge: true));
+                                  await _firestore
+                                      .collection('subject_guidelines')
+                                      .doc(selectedSubject)
+                                      .set({
+                                        'subject': selectedSubject,
+                                        'textContent': text,
+                                        'text': text,
+                                        'updatedAt':
+                                            FieldValue.serverTimestamp(),
+                                      }, SetOptions(merge: true));
 
                                   // 2. Index in Backend RAG
-                                  final url = Uri.parse('${BackendService.url}/upload-guidelines/${Uri.encodeComponent(selectedSubject)}');
-                                  await http.post(
-                                    url,
-                                    headers: {'Content-Type': 'application/json'},
-                                    body: jsonEncode({'text_content': text}),
-                                  ).timeout(const Duration(seconds: 15));
+                                  final url = Uri.parse(
+                                    '${BackendService.url}/upload-guidelines/${Uri.encodeComponent(selectedSubject)}',
+                                  );
+                                  await http
+                                      .post(
+                                        url,
+                                        headers: {
+                                          'Content-Type': 'application/json',
+                                        },
+                                        body: jsonEncode({
+                                          'text_content': text,
+                                        }),
+                                      )
+                                      .timeout(const Duration(seconds: 30));
 
                                   if (ctx.mounted) Navigator.of(ctx).pop();
 
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text('Successfully saved and indexed guidelines for $selectedSubject!')),
+                                      SnackBar(
+                                        content: Text(
+                                          'Successfully saved and indexed guidelines for $selectedSubject!',
+                                        ),
+                                      ),
                                     );
                                   }
                                 } catch (e) {
                                   if (ctx.mounted) Navigator.of(ctx).pop();
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(content: Text('Saved to Firestore. Backend notice: $e')),
+                                      SnackBar(
+                                        content: Text(
+                                          'Saved to Firestore. Backend notice: $e',
+                                        ),
+                                      ),
                                     );
                                   }
                                 }
@@ -671,7 +868,10 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
             children: const [
               Icon(Icons.school, size: 22, color: Colors.white),
               SizedBox(width: 8),
-              Text('Teacher Portal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+              Text(
+                'Teacher Portal',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+              ),
             ],
           ),
         ),
@@ -698,7 +898,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                 MaterialPageRoute(builder: (_) => const AuthScreen()),
               );
             },
-          )
+          ),
         ],
       ),
       body: Container(
@@ -713,14 +913,19 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
           stream: _firestore.collection('student_records').snapshots(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator(color: Colors.white));
+              return const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              );
             }
 
             final docs = snapshot.data?.docs ?? [];
 
             if (docs.isEmpty) {
               return const Center(
-                child: Text('No student records found yet.', style: TextStyle(fontSize: 16, color: Colors.white70)),
+                child: Text(
+                  'No student records found yet.',
+                  style: TextStyle(fontSize: 16, color: Colors.white70),
+                ),
               );
             }
 
@@ -732,9 +937,16 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                 final studentId = docs[i].id;
                 final email = data['studentEmail'] ?? 'Student ID: $studentId';
                 final prediction = data['prediction'] as Map<String, dynamic>?;
-                final subjectPredictions = (prediction?['subjectPredictions'] as Map<String, dynamic>?) ?? {};
-                final score = (prediction?['predictedExamScore'] as num?)?.toDouble();
-                final recommendations = (prediction?['recommendations'] as List<dynamic>?)?.cast<String>() ?? [];
+                final subjectPredictions =
+                    (prediction?['subjectPredictions']
+                        as Map<String, dynamic>?) ??
+                    {};
+                final score = (prediction?['predictedExamScore'] as num?)
+                    ?.toDouble();
+                final recommendations =
+                    (prediction?['recommendations'] as List<dynamic>?)
+                        ?.cast<String>() ??
+                    [];
 
                 Color statusColor = Colors.grey;
                 String statusText = 'Not Evaluated';
@@ -753,15 +965,26 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                   }
                 }
 
-                final dsaScore = (subjectPredictions['Data Structures & Algorithms']?['predictedExamScore'] as num?)?.toDouble();
-                final aiScore = (subjectPredictions['Artificial Intelligence']?['predictedExamScore'] as num?)?.toDouble();
-                final cloudScore = (subjectPredictions['Cloud Computing']?['predictedExamScore'] as num?)?.toDouble();
+                final dsaScore =
+                    (subjectPredictions['Data Structures & Algorithms']?['predictedExamScore']
+                            as num?)
+                        ?.toDouble();
+                final aiScore =
+                    (subjectPredictions['Artificial Intelligence']?['predictedExamScore']
+                            as num?)
+                        ?.toDouble();
+                final cloudScore =
+                    (subjectPredictions['Cloud Computing']?['predictedExamScore']
+                            as num?)
+                        ?.toDouble();
 
                 return Card(
                   elevation: 8,
                   shadowColor: Colors.black26,
                   margin: const EdgeInsets.only(bottom: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
                   color: Colors.white,
                   child: Padding(
                     padding: const EdgeInsets.all(14.0),
@@ -775,18 +998,32 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                           ),
                           title: Text(
                             email,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Color(0xFF154486)),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                              color: Color(0xFF154486),
+                            ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
                             statusText,
-                            style: TextStyle(color: statusColor, fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                              color: statusColor,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                           trailing: IconButton(
-                            icon: const Icon(Icons.edit_document, color: Color(0xFF154486)),
+                            icon: const Icon(
+                              Icons.edit_document,
+                              color: Color(0xFF154486),
+                            ),
                             tooltip: 'Edit Subject Marks',
-                            onPressed: () => _showAcademicFormDialog(context, studentId, data),
+                            onPressed: () => _showAcademicFormDialog(
+                              context,
+                              studentId,
+                              data,
+                            ),
                           ),
                           onTap: () {
                             if (score != null) {
@@ -810,7 +1047,7 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
                             _buildMiniSubjectChip('AI', aiScore),
                             _buildMiniSubjectChip('Cloud', cloudScore),
                           ],
-                        )
+                        ),
                       ],
                     ),
                   ),
@@ -852,7 +1089,11 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
   Widget _buildMiniSubjectChip(String label, double? s) {
     Color col = Colors.grey;
     if (s != null) {
-      col = s < 70 ? Colors.red : s < 85 ? Colors.amber.shade800 : Colors.green;
+      col = s < 70
+          ? Colors.red
+          : s < 85
+          ? Colors.amber.shade800
+          : Colors.green;
     }
     return Expanded(
       child: Container(
@@ -867,7 +1108,11 @@ class _TeacherHomeScreenState extends State<TeacherHomeScreen> {
           fit: BoxFit.scaleDown,
           child: Text(
             '$label: ${s != null ? '${s.toStringAsFixed(1)}%' : '--'}',
-            style: TextStyle(color: col, fontWeight: FontWeight.w800, fontSize: 12),
+            style: TextStyle(
+              color: col,
+              fontWeight: FontWeight.w800,
+              fontSize: 12,
+            ),
           ),
         ),
       ),

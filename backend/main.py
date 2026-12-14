@@ -1,5 +1,6 @@
 # pyrefly: ignore [missing-import]
 import os
+from concurrent.futures import ThreadPoolExecutor
 import joblib
 import numpy as np
 # pyrefly: ignore [missing-import]
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 from recommendation_engine import generate_recommendations
 from rag_engine import index_document_text, parse_pdf_bytes, _SUBJECT_CHUNKS, _normalize_subject
 from vector_store import vector_store
+from llm_engine import is_gemini_configured
 
 # Firebase Admin Imports
 try:
@@ -153,6 +155,7 @@ def root():
         "message": "EduPredict AI Backend API Running Successfully",
         "model_loaded": model is not None,
         "firebase_connected": db is not None,
+        "llm_synthesis_enabled": is_gemini_configured(),
         "supported_subjects": SUBJECT_LIST
     }
 
@@ -237,7 +240,7 @@ def sync_student_prediction(student_id: str, payload: dict = None):
         k: student_inputs[k] for k in demographic_keys if k in student_inputs
     }
 
-    predictions = {}
+    subject_evals = []
 
     for subj in SUBJECT_LIST:
         subj_data = subject_records.get(subj) or {}
@@ -260,7 +263,7 @@ def sync_student_prediction(student_id: str, payload: dict = None):
             feature_vector = preprocessor.transform_single(full_data, from_api_codes=True)
         else:
             feature_vector = np.array([[full_data[feature] for feature in FEATURE_ORDER]])
-        
+
         score = round(max(0.0, min(100.0, float(model.predict(feature_vector)[0]))), 2)
         print(f"[ML Prediction] Student={student_id} Subj='{subj}' Predicted={score} | "
               f"Att={full_data.get('Attendance')} StudyHrs={full_data.get('Hours_Studied')} "
@@ -268,15 +271,24 @@ def sync_student_prediction(student_id: str, payload: dict = None):
               f"Participation={full_data.get('Class_Participation_Score')} "
               f"Age={full_data.get('Age')} Resources={full_data.get('Access_to_Resources')} "
               f"Income={full_data.get('Family_Income')} Disability={full_data.get('Learning_Disabilities')}")
-        recs = generate_recommendations(full_data, score, subject=subj)
+        subject_evals.append((subj, full_data, score))
 
-        predictions[subj] = {
-            "predictedExamScore": score,
-            "recommendations": recs,
-            "attendance": full_data.get("Attendance", 85.0),
-            "hoursStudied": full_data.get("Hours_Studied", 15.0),
-            "previousScore": full_data.get("Previous_Scores_Semester_Wise", 75.0)
+    # Run RAG + Gemini LLM synthesis in parallel across subjects to minimize latency
+    predictions = {}
+    with ThreadPoolExecutor(max_workers=len(subject_evals) or 1) as executor:
+        futures = {
+            executor.submit(generate_recommendations, full_data, score, subj): (subj, full_data, score)
+            for subj, full_data, score in subject_evals
         }
+        for future, (subj, full_data, score) in futures.items():
+            recs = future.result()
+            predictions[subj] = {
+                "predictedExamScore": score,
+                "recommendations": recs,
+                "attendance": full_data.get("Attendance", 85.0),
+                "hoursStudied": full_data.get("Hours_Studied", 15.0),
+                "previousScore": full_data.get("Previous_Scores_Semester_Wise", 75.0)
+            }
     
     primary_pred = predictions.get("Data Structures & Algorithms", list(predictions.values())[0])
 
@@ -433,7 +445,8 @@ def get_vector_store_status():
     indexed_subjects = list(set(d.get("subject") for d in vector_store.documents if d.get("subject")))
     return {
         "status": "online",
-        "engine": "Persistent Dense Vector Store & Cosine Similarity",
+        "engine": "Persistent Dense Vector Store + MMR + Gemini LLM Synthesis",
+        "llm_synthesis_enabled": is_gemini_configured(),
         "total_indexed_vectors": len(vector_store.documents),
         "vocabulary_dimensions": len(vector_store._vocabulary),
         "indexed_subjects": indexed_subjects,

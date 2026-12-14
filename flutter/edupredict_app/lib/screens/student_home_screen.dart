@@ -172,7 +172,7 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
           },
           'subjectGuidelines': guidelinesMap,
         }),
-      ).timeout(const Duration(seconds: 15));
+      ).timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
         final resJson = jsonDecode(response.body);
