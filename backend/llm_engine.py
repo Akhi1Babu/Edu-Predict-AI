@@ -18,8 +18,36 @@ except ImportError:
 GEMINI_ENDPOINT_TEMPLATE = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 )
+GEMINI_MODELS_LIST_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 _LAST_LLM_STATUS = {"active": False, "model": None, "detail": "not_invoked"}
+_CACHED_WORKING_MODEL: Optional[str] = None
+
+
+def _discover_available_models(client: "httpx.Client", api_key: str) -> List[str]:
+    """Queries Gemini ListModels API to find active text-generation Flash/Gemini models for this API key."""
+    try:
+        res = client.get(GEMINI_MODELS_LIST_URL, headers={"x-goog-api-key": api_key})
+        if res.status_code != 200:
+            return []
+        models = res.json().get("models") or []
+        valid_names: List[str] = []
+        excluded = ("embedding", "aqa", "imagen", "veo", "tts", "audio", "robotics", "image")
+        for m in models:
+            methods = m.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            raw_name = (m.get("name") or "").removeprefix("models/").strip()
+            if not raw_name or any(bad in raw_name.lower() for bad in excluded):
+                continue
+            valid_names.append(raw_name)
+
+        # Prioritize fast Flash models first
+        flash_models = [n for n in valid_names if "flash" in n.lower()]
+        other_models = [n for n in valid_names if "flash" not in n.lower()]
+        return flash_models + other_models
+    except Exception:
+        return []
 
 
 def get_last_llm_status() -> dict:
@@ -81,7 +109,7 @@ def synthesize_recommendations_with_gemini(
     `num_recommendations` distinct, non-overlapping recommendations.
     Returns None if API key is unset or call fails so caller can fall back safely.
     """
-    global _LAST_LLM_STATUS
+    global _LAST_LLM_STATUS, _CACHED_WORKING_MODEL
     api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
     if not api_key:
         _LAST_LLM_STATUS = {"active": False, "model": None, "detail": "missing_api_key"}
@@ -115,38 +143,43 @@ def synthesize_recommendations_with_gemini(
     )
 
     configured_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
-    candidate_models = [configured_model]
-    if "gemini-2.0-flash" not in candidate_models:
-        candidate_models.append("gemini-2.0-flash")
+    candidate_models: List[str] = []
+    for m in [_CACHED_WORKING_MODEL, configured_model, "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+        if m and m not in candidate_models:
+            candidate_models.append(m)
 
-    for model_name in candidate_models:
-        gen_config = {
-            "temperature": 0.2,
-            "maxOutputTokens": 1024,
-            "responseMimeType": "application/json",
-            "responseSchema": {
-                "type": "OBJECT",
-                "properties": {
-                    "recommendations": {
-                        "type": "ARRAY",
-                        "items": {"type": "STRING"},
-                    }
-                },
-                "required": ["recommendations"],
-            },
-        }
-        if "2.5" in model_name:
-            # Disable thinking tokens so maxOutputTokens isn't consumed before JSON output
-            gen_config["thinkingConfig"] = {"thinkingBudget": 0}
+    discovered_already = False
+    try:
+        with httpx.Client(timeout=timeout_seconds) as client:
+            idx = 0
+            while idx < len(candidate_models):
+                model_name = candidate_models[idx]
+                idx += 1
 
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": gen_config,
-        }
+                gen_config = {
+                    "temperature": 0.2,
+                    "maxOutputTokens": 1024,
+                    "responseMimeType": "application/json",
+                    "responseSchema": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "recommendations": {
+                                "type": "ARRAY",
+                                "items": {"type": "STRING"},
+                            }
+                        },
+                        "required": ["recommendations"],
+                    },
+                }
+                if "2.5" in model_name:
+                    gen_config["thinkingConfig"] = {"thinkingBudget": 0}
 
-        url = GEMINI_ENDPOINT_TEMPLATE.format(model=model_name)
-        try:
-            with httpx.Client(timeout=timeout_seconds) as client:
+                payload = {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": gen_config,
+                }
+
+                url = GEMINI_ENDPOINT_TEMPLATE.format(model=model_name)
                 response = client.post(
                     url,
                     headers={
@@ -156,63 +189,67 @@ def synthesize_recommendations_with_gemini(
                     json=payload,
                 )
 
-            if response.status_code == 404:
-                _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "http_404"}
-                print(f"[LLM Engine] Model '{model_name}' returned 404; trying fallback model if available.")
-                continue
+                if response.status_code == 404:
+                    _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "http_404"}
+                    if not discovered_already:
+                        discovered_already = True
+                        for dm in _discover_available_models(client, api_key):
+                            if dm not in candidate_models:
+                                candidate_models.append(dm)
+                    continue
 
-            if response.status_code != 200:
-                err_snippet = response.text[:250]
-                _LAST_LLM_STATUS = {
-                    "active": False,
-                    "model": model_name,
-                    "detail": f"http_{response.status_code}: {err_snippet}",
-                }
-                print(f"[LLM Engine] Gemini API error {response.status_code}: {err_snippet}")
+                if response.status_code != 200:
+                    err_snippet = response.text[:250]
+                    _LAST_LLM_STATUS = {
+                        "active": False,
+                        "model": model_name,
+                        "detail": f"http_{response.status_code}: {err_snippet}",
+                    }
+                    print(f"[LLM Engine] Gemini API error {response.status_code}: {err_snippet}")
+                    return None
+
+                data = response.json()
+                candidates = data.get("candidates") or []
+                if not candidates:
+                    _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_candidates"}
+                    return None
+
+                parts = (candidates[0].get("content") or {}).get("parts") or []
+                if not parts:
+                    _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_parts"}
+                    return None
+
+                raw_text = parts[0].get("text", "").strip()
+                if not raw_text:
+                    _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_text"}
+                    return None
+
+                if raw_text.startswith("```"):
+                    raw_text = raw_text.strip("`").removeprefix("json").strip()
+
+                parsed = json.loads(raw_text)
+                recs = parsed.get("recommendations") if isinstance(parsed, dict) else None
+                if not isinstance(recs, list):
+                    _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "invalid_json_shape"}
+                    return None
+
+                cleaned: List[str] = []
+                for r in recs:
+                    if isinstance(r, str):
+                        text = r.strip()
+                        if text and text not in cleaned:
+                            cleaned.append(text)
+
+                if cleaned:
+                    _CACHED_WORKING_MODEL = model_name
+                    _LAST_LLM_STATUS = {"active": True, "model": model_name, "detail": "ok"}
+                    return cleaned[:num_recommendations]
+
+                _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_cleaned_list"}
                 return None
-
-            data = response.json()
-            candidates = data.get("candidates") or []
-            if not candidates:
-                _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_candidates"}
-                return None
-
-            parts = (candidates[0].get("content") or {}).get("parts") or []
-            if not parts:
-                _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_parts"}
-                return None
-
-            raw_text = parts[0].get("text", "").strip()
-            if not raw_text:
-                _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_text"}
-                return None
-
-            # Strip optional markdown code fences if ever emitted
-            if raw_text.startswith("```"):
-                raw_text = raw_text.strip("`").removeprefix("json").strip()
-
-            parsed = json.loads(raw_text)
-            recs = parsed.get("recommendations") if isinstance(parsed, dict) else None
-            if not isinstance(recs, list):
-                _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "invalid_json_shape"}
-                return None
-
-            cleaned: List[str] = []
-            for r in recs:
-                if isinstance(r, str):
-                    text = r.strip()
-                    if text and text not in cleaned:
-                        cleaned.append(text)
-
-            if cleaned:
-                _LAST_LLM_STATUS = {"active": True, "model": model_name, "detail": "ok"}
-                return cleaned[:num_recommendations]
-
-            _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_cleaned_list"}
-            return None
-        except Exception as e:
-            _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": f"exception: {e}"}
-            print(f"[LLM Engine] Gemini synthesis error ({model_name}): {e}")
-            return None
+    except Exception as e:
+        _LAST_LLM_STATUS = {"active": False, "model": _CACHED_WORKING_MODEL, "detail": f"exception: {e}"}
+        print(f"[LLM Engine] Gemini synthesis error: {e}")
+        return None
 
     return None
