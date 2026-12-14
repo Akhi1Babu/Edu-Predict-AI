@@ -5,8 +5,13 @@ Provides consistent preprocessing across Training, Inference API, and Evaluation
 
 import os
 import joblib
-import pandas as pd
 import numpy as np
+from typing import Any
+
+try:
+    import pandas as pd
+except ImportError:
+    pd = None
 
 # Canonical feature list (24 features, Cumulative_GPA strictly excluded)
 FEATURE_ORDER = [
@@ -151,8 +156,10 @@ class EduPredictPreprocessor:
             
         return np.array([row], dtype=np.float32)
 
-    def transform_dataframe(self, df: pd.DataFrame) -> pd.DataFrame:
+    def transform_dataframe(self, df: Any) -> Any:
         """Transforms a DataFrame containing raw strings/pipe-delimited values into X matrix."""
+        if pd is None:
+            raise ImportError("pandas is required for transform_dataframe.")
         df_clean = df.copy()
         
         cols_to_drop = [
@@ -175,6 +182,57 @@ class EduPredictPreprocessor:
                 df_clean[col] = df_clean[col].map(mapping).fillna(1).astype(int)
                 
         return df_clean[self.feature_order]
+
+def train_fallback_model_from_csv(csv_path: str, output_model_path: str):
+    """
+    Pure Python CSV + NumPy fallback trainer for GradientBoostingRegressor.
+    Used automatically if a saved .pkl was created with a different scikit-learn version.
+    """
+    import csv
+    from sklearn.ensemble import GradientBoostingRegressor
+    from sklearn.model_selection import train_test_split
+
+    mode_defaults = {
+        "Teacher_Quality": "Medium",
+        "Parental_Education_Level": "High School",
+        "Distance_from_Home": "Near",
+    }
+
+    rows_x = []
+    rows_y = []
+    with open(csv_path, "r", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        for raw_row in reader:
+            feat_vec = []
+            for feat in FEATURE_ORDER:
+                val = raw_row.get(feat, "")
+                if val is None or val == "":
+                    val = mode_defaults.get(feat, "0")
+                if feat == "Previous_Scores_Semester_Wise":
+                    scores = [int(x) for x in str(val).split("|") if x.strip()]
+                    num_val = sum(scores) / len(scores) if scores else 75.0
+                elif feat in CATEGORICAL_MAPPINGS:
+                    num_val = float(CATEGORICAL_MAPPINGS[feat].get(val, 1))
+                else:
+                    num_val = float(val)
+                feat_vec.append(num_val)
+            rows_x.append(feat_vec)
+            rows_y.append(float(raw_row["Exam_Score"]))
+
+    X = np.array(rows_x, dtype=np.float32)
+    y = np.array(rows_y, dtype=np.float32)
+    X_train, _, y_train, _ = train_test_split(X, y, test_size=0.20, random_state=42)
+
+    trained = GradientBoostingRegressor(
+        n_estimators=100, learning_rate=0.1, max_depth=3, random_state=42
+    )
+    trained.fit(X_train, y_train)
+    try:
+        joblib.dump(trained, output_model_path)
+    except Exception:
+        pass
+    return trained
+
 
 def save_preprocessor(filepath: str = "backend/preprocessor.pkl"):
     preprocessor = EduPredictPreprocessor()

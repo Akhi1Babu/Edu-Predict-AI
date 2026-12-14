@@ -39,21 +39,41 @@ app.add_middleware(
 
 # Load Trained Model & Canonical Preprocessor
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "student_prediction_model.pkl")
+model = None
+model_error = None
+
+try:
+    from preprocessor import EduPredictPreprocessor, train_fallback_model_from_csv
+    preprocessor = EduPredictPreprocessor()
+    print("Preprocessor initialized successfully in FastAPI Backend.")
+except Exception as e:
+    preprocessor = None
+    train_fallback_model_from_csv = None
+    print(f"Preprocessor notice: {e}")
 
 try:
     model = joblib.load(MODEL_PATH)
     print("Model loaded successfully in FastAPI Backend.")
 except Exception as e:
-    model = None
+    model_error = str(e)
     print(f"Error loading model from {MODEL_PATH}: {e}")
-
-try:
-    from preprocessor import EduPredictPreprocessor
-    preprocessor = EduPredictPreprocessor()
-    print("Preprocessor initialized successfully in FastAPI Backend.")
-except Exception as e:
-    preprocessor = None
-    print(f"Preprocessor notice: {e}")
+    if train_fallback_model_from_csv is not None:
+        candidate_csvs = [
+            os.path.join(os.path.dirname(__file__), "..", "dataset", "StudentPerformanceFactors.csv"),
+            os.path.join(os.path.dirname(__file__), "dataset", "StudentPerformanceFactors.csv"),
+            os.path.join(os.path.dirname(__file__), "StudentPerformanceFactors.csv"),
+        ]
+        for csv_path in candidate_csvs:
+            if os.path.exists(csv_path):
+                try:
+                    print(f"Retraining compatible ML model from {csv_path}...")
+                    model = train_fallback_model_from_csv(csv_path, MODEL_PATH)
+                    model_error = None
+                    print("Fallback ML model trained and loaded successfully.")
+                    break
+                except Exception as train_err:
+                    model_error = f"load={e} | retrain={train_err}"
+                    print(f"Fallback training failed: {train_err}")
 
 # Initialize Firebase Admin SDK
 db = None
@@ -154,6 +174,8 @@ def root():
         "status": "online",
         "message": "EduPredict AI Backend API Running Successfully",
         "model_loaded": model is not None,
+        "model_error": model_error,
+        "preprocessor_loaded": preprocessor is not None,
         "firebase_connected": db is not None,
         "llm_synthesis_enabled": is_gemini_configured(),
         "supported_subjects": SUBJECT_LIST
