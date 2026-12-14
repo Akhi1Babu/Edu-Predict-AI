@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from recommendation_engine import generate_recommendations
 from rag_engine import index_document_text, parse_pdf_bytes, _SUBJECT_CHUNKS, _normalize_subject
 from vector_store import vector_store
-from llm_engine import is_gemini_configured
+from llm_engine import is_gemini_configured, get_last_llm_status
 
 # Firebase Admin Imports
 try:
@@ -204,6 +204,7 @@ def predict_exam_score(student: StudentInput):
         "subject": subject,
         "predicted_exam_score": predicted_score,
         "recommendations": recommendations,
+        "llm_status": get_last_llm_status(),
         "student_summary": {
             "attendance": student_dict["Attendance"],
             "hours_studied": student_dict["Hours_Studied"],
@@ -469,6 +470,7 @@ def get_vector_store_status():
         "status": "online",
         "engine": "Persistent Dense Vector Store + MMR + Gemini LLM Synthesis",
         "llm_synthesis_enabled": is_gemini_configured(),
+        "last_llm_status": get_last_llm_status(),
         "total_indexed_vectors": len(vector_store.documents),
         "vocabulary_dimensions": len(vector_store._vocabulary),
         "indexed_subjects": indexed_subjects,
