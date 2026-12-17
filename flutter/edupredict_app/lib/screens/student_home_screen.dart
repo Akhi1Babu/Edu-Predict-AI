@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import 'prediction_dashboard_screen.dart';
+import 'recommendation_chat_screen.dart';
 import 'auth_screen.dart';
 import '../services/backend_service.dart';
 
@@ -494,12 +495,28 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                                       icon: const Icon(Icons.analytics_outlined, size: 18),
                                       label: const Text('View Analytics', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                                       onPressed: () {
+                                        final currentSubjData = <String, dynamic>{
+                                          'Hours_Studied': _hoursStudied,
+                                          'Sleep_Hours': _sleepHours,
+                                          'Motivation_Level': _motivationLevel,
+                                          'Teacher_Quality': _teacherQuality,
+                                          'Internet_Access': _internetAccess,
+                                          'Extracurricular_Activities': _extracurriculars,
+                                          'Physical_Activity': _physicalActivity,
+                                          'Age': _age,
+                                          'Access_to_Resources': _accessToResources,
+                                          'Family_Income': _familyIncome,
+                                          'Parental_Involvement': _parentalInvolvement,
+                                          'Learning_Disabilities': _learningDisabilities,
+                                          'Parental_Education_Level': _parentalEducationLevel,
+                                        };
                                         Navigator.of(context).push(
                                           MaterialPageRoute(
                                             builder: (_) => PredictionDashboardScreen(
                                               score: scoreNum?.toDouble() ?? 0.0,
                                               recommendations: recommendations,
                                               subjectPredictions: subjectPredictions,
+                                              studentData: currentSubjData,
                                             ),
                                           ),
                                         );
@@ -913,6 +930,54 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
                                     },
                                   ).toList();
                                 }(),
+                                  const SizedBox(height: 6),
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: 46,
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFF154486),
+                                        side: const BorderSide(color: Color(0xFF154486), width: 1.5),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                                      ),
+                                      icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                                      label: const Text(
+                                        'Chat with AI Mentor About Recommendations',
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                      ),
+                                      onPressed: () {
+                                        final chatStudentData = <String, dynamic>{
+                                          'Hours_Studied': _hoursStudied,
+                                          'Sleep_Hours': _sleepHours,
+                                          'Motivation_Level': _motivationLevel,
+                                          'Teacher_Quality': _teacherQuality,
+                                          'Internet_Access': _internetAccess,
+                                          'Extracurricular_Activities': _extracurriculars,
+                                          'Physical_Activity': _physicalActivity,
+                                          'Age': _age,
+                                          'Access_to_Resources': _accessToResources,
+                                          'Family_Income': _familyIncome,
+                                          'Parental_Involvement': _parentalInvolvement,
+                                          'Learning_Disabilities': _learningDisabilities,
+                                          'Parental_Education_Level': _parentalEducationLevel,
+                                          if (selectedPred?['attendance'] != null)
+                                            'Attendance': selectedPred!['attendance'],
+                                          if (selectedPred?['previousScore'] != null)
+                                            'Previous_Scores_Semester_Wise': selectedPred!['previousScore'],
+                                        };
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                            builder: (_) => RecommendationChatScreen(
+                                              subject: _selectedSubject,
+                                              predictedScore: scoreNum?.toDouble() ?? 0.0,
+                                              recommendations: recommendations,
+                                              studentData: chatStudentData,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),

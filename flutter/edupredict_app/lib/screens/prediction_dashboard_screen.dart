@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
+import 'recommendation_chat_screen.dart';
 
 class PredictionDashboardScreen extends StatefulWidget {
   final double score;
   final List<String> recommendations;
   final Map<String, dynamic> subjectPredictions;
+  final Map<String, dynamic> studentData;
 
   const PredictionDashboardScreen({
     super.key,
     required this.score,
     required this.recommendations,
     this.subjectPredictions = const {},
+    this.studentData = const {},
   });
 
   @override
@@ -263,49 +266,91 @@ class _PredictionDashboardScreenState extends State<PredictionDashboardScreen> {
                                     'Engage with hands-on practice problems and departmental question banks to reinforce practical proficiency.',
                                   ];
 
-                            return ListView.builder(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: finalRecs.length,
-                              itemBuilder: (ctx, index) {
-                                final rawRec = finalRecs[index];
-                                final rec = rawRec
-                                    .replaceAll('🎓 UNIVERSITY GUIDELINE:', '')
-                                    .replaceAll('🎓', '')
-                                    .replaceAll('DSA FOCUS:', '')
-                                    .replaceAll('AI FOCUS:', '')
-                                    .replaceAll('CLOUD FOCUS:', '')
-                                    .trim();
+                            return Column(
+                              children: [
+                                ListView.builder(
+                                  shrinkWrap: true,
+                                  physics: const NeverScrollableScrollPhysics(),
+                                  itemCount: finalRecs.length,
+                                  itemBuilder: (ctx, index) {
+                                    final rawRec = finalRecs[index];
+                                    final rec = rawRec
+                                        .replaceAll('🎓 UNIVERSITY GUIDELINE:', '')
+                                        .replaceAll('🎓', '')
+                                        .replaceAll('DSA FOCUS:', '')
+                                        .replaceAll('AI FOCUS:', '')
+                                        .replaceAll('CLOUD FOCUS:', '')
+                                        .trim();
 
-                                return Container(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF1E3C72).withOpacity(0.06),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: const Color(0xFF1E3C72).withOpacity(0.15)),
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Icon(Icons.check_circle_outline, color: Color(0xFF154486), size: 18),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      rec.isEmpty ? rawRec : rec,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        height: 1.45,
-                                        color: Color(0xFF0F2B5B),
-                                        fontWeight: FontWeight.w600,
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 10),
+                                      padding: const EdgeInsets.all(14),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF1E3C72).withValues(alpha: 0.06),
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: const Color(0xFF1E3C72).withValues(alpha: 0.15),
+                                        ),
                                       ),
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          const Icon(Icons.check_circle_outline, color: Color(0xFF154486), size: 18),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Text(
+                                              rec.isEmpty ? rawRec : rec,
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                height: 1.45,
+                                                color: Color(0xFF0F2B5B),
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                                const SizedBox(height: 8),
+                                SizedBox(
+                                  width: double.infinity,
+                                  height: 46,
+                                  child: ElevatedButton.icon(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: const Color(0xFF154486),
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                                     ),
+                                    icon: const Icon(Icons.chat_bubble_outline, size: 18, color: Colors.amber),
+                                    label: const Text(
+                                      'Ask AI Mentor About These Recommendations',
+                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    ),
+                                    onPressed: () {
+                                      final mergedStudentData = <String, dynamic>{
+                                        ...widget.studentData,
+                                        if (subjPred['attendance'] != null) 'Attendance': subjPred['attendance'],
+                                        if (subjPred['hoursStudied'] != null) 'Hours_Studied': subjPred['hoursStudied'],
+                                        if (subjPred['previousScore'] != null)
+                                          'Previous_Scores_Semester_Wise': subjPred['previousScore'],
+                                      };
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => RecommendationChatScreen(
+                                            subject: _selectedSubject,
+                                            predictedScore: displayScore,
+                                            recommendations: finalRecs,
+                                            studentData: mergedStudentData,
+                                          ),
+                                        ),
+                                      );
+                                    },
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             );
-                          },
-                        );
                       },
                     ),
                   ],

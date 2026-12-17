@@ -8,11 +8,12 @@ from fastapi import FastAPI, HTTPException, Request, File, UploadFile, Form
 # pyrefly: ignore [missing-import]
 from fastapi.middleware.cors import CORSMiddleware
 # pyrefly: ignore [missing-import]
+from typing import Optional, List, Dict, Any
 from pydantic import BaseModel, Field
 from recommendation_engine import generate_recommendations
 from rag_engine import index_document_text, parse_pdf_bytes, _SUBJECT_CHUNKS, _normalize_subject
 from vector_store import vector_store
-from llm_engine import is_gemini_configured, get_last_llm_status
+from llm_engine import is_gemini_configured, get_last_llm_status, chat_about_recommendations
 from embedding_engine import is_neural_embedding_configured, get_last_embedding_status
 
 # Firebase Admin Imports
@@ -485,6 +486,102 @@ def get_vector_store_status():
         "vocabulary_dimensions": len(vector_store._vocabulary),
         "indexed_subjects": indexed_subjects,
         "storage_file": os.path.basename(vector_store.storage_path)
+    }
+
+
+class ChatTurn(BaseModel):
+    role: str = Field(..., description="'user' or 'assistant'")
+    content: str = Field(..., description="Message content")
+
+
+class ChatRequest(BaseModel):
+    student_id: Optional[str] = None
+    subject: str = Field("Data Structures & Algorithms", description="Subject being discussed")
+    message: str = Field(..., description="Student question or follow-up message")
+    predicted_score: Optional[float] = None
+    recommendations: List[str] = Field(default_factory=list)
+    student_data: Dict[str, Any] = Field(default_factory=dict)
+    history: List[ChatTurn] = Field(default_factory=list)
+    subjectGuidelines: Optional[Dict[str, str]] = None
+
+
+@app.post("/chat")
+def chat_with_mentor(req: ChatRequest):
+    """
+    Conversational RAG + Gemini AI Mentor endpoint.
+    Allows students to ask follow-up questions about their predicted score,
+    recommendations, study plan, and university syllabus policies.
+    """
+    msg = (req.message or "").strip()
+    if not msg:
+        raise HTTPException(status_code=400, detail="Chat message cannot be empty.")
+
+    load_firestore_guidelines()
+    if req.subjectGuidelines:
+        for subj_name, g_text in req.subjectGuidelines.items():
+            if g_text and isinstance(g_text, str) and g_text.strip():
+                index_document_text(subj_name, g_text.strip(), append=False)
+
+    norm_subj = _normalize_subject(req.subject)
+    merged_student_data = {**DEFAULT_FEATURE_VALUES, **(req.student_data or {})}
+    score = float(req.predicted_score) if req.predicted_score is not None else 75.0
+    active_recs = list(req.recommendations or [])
+
+    # Hydrate from Firestore student_records if student_id is supplied & Firebase Admin is connected
+    if req.student_id and db is not None:
+        try:
+            doc = db.collection("student_records").document(req.student_id).get()
+            if doc.exists:
+                doc_data = doc.to_dict() or {}
+                subj_rec = (doc_data.get("subjectRecords") or {}).get(norm_subj) or {}
+                merged_student_data = {
+                    **DEFAULT_FEATURE_VALUES,
+                    **(doc_data.get("studentInputs") or {}),
+                    **(doc_data.get("teacherInputs") or {}),
+                    **(subj_rec.get("studentInputs") or {}),
+                    **(subj_rec.get("teacherInputs") or {}),
+                    **(req.student_data or {}),
+                }
+                subj_pred = ((doc_data.get("prediction") or {}).get("subjectPredictions") or {}).get(norm_subj) or {}
+                if req.predicted_score is None and subj_pred.get("predictedExamScore") is not None:
+                    score = float(subj_pred["predictedExamScore"])
+                if not active_recs and subj_pred.get("recommendations"):
+                    active_recs = list(subj_pred["recommendations"])
+        except Exception as e:
+            print(f"Firestore read error in /chat: {e}")
+
+    # Hybrid RAG lookup tailored to the student's follow-up question
+    semantic_query = (
+        f"Student question about {norm_subj} (predicted exam score {score:.1f}%): {msg}. "
+        "Provide relevant university curriculum rules, syllabus topics, lab policies, or study support."
+    )
+    retrieved_chunks = vector_store.search(
+        subject=norm_subj,
+        query_text=f"{msg} {norm_subj}",
+        predicted_score=score,
+        top_k=4,
+        semantic_query=semantic_query,
+    )
+
+    history_dicts = [{"role": t.role, "content": t.content} for t in req.history]
+    chat_result = chat_about_recommendations(
+        subject=norm_subj,
+        message=msg,
+        student_data=merged_student_data,
+        predicted_score=score,
+        current_recommendations=active_recs,
+        retrieved_chunks=retrieved_chunks,
+        history=history_dicts,
+    )
+
+    return {
+        "status": "success",
+        "subject": norm_subj,
+        "reply": chat_result["reply"],
+        "llm_used": chat_result["llm_used"],
+        "llm_status": chat_result["llm_status"],
+        "retrieved_context": retrieved_chunks,
+        "retrieval_info": vector_store.get_last_search_info(),
     }
 
 
