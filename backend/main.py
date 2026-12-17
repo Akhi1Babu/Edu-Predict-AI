@@ -4,7 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 import joblib
 import numpy as np
 # pyrefly: ignore [missing-import]
-from fastapi import FastAPI, HTTPException, Request, File, UploadFile, Form
+from fastapi import FastAPI, HTTPException, Request, File, UploadFile, Form, Header, Query
+from fastapi.responses import JSONResponse
 # pyrefly: ignore [missing-import]
 from fastapi.middleware.cors import CORSMiddleware
 # pyrefly: ignore [missing-import]
@@ -15,11 +16,12 @@ from rag_engine import index_document_text, parse_pdf_bytes, _SUBJECT_CHUNKS, _n
 from vector_store import vector_store
 from llm_engine import is_gemini_configured, get_last_llm_status, chat_about_recommendations
 from embedding_engine import is_neural_embedding_configured, get_last_embedding_status
+from quiz_engine import quiz_engine
 
 # Firebase Admin Imports
 try:
     import firebase_admin
-    from firebase_admin import credentials, firestore
+    from firebase_admin import credentials, firestore, auth as firebase_auth
     FIREBASE_AVAILABLE = True
 except ImportError:
     FIREBASE_AVAILABLE = False
@@ -583,6 +585,114 @@ def chat_with_mentor(req: ChatRequest):
         "retrieved_context": retrieved_chunks,
         "retrieval_info": vector_store.get_last_search_info(),
     }
+
+
+class QuizSubmissionRequest(BaseModel):
+    student_id: Optional[str] = None
+    answers: Dict[str, str] = Field(..., description="Map of question_id ('q1'..'q10') to 'A'|'B'|'C'|'D'")
+
+
+def _resolve_student_id(
+    student_id_param: Optional[str],
+    authorization: Optional[str],
+) -> str:
+    """
+    Resolves and enforces student identity ownership.
+    If Firebase Admin is active and a Bearer ID token is provided, verifies UID ownership.
+    """
+    token_uid: Optional[str] = None
+    if authorization and authorization.lower().startswith("bearer ") and FIREBASE_AVAILABLE and db is not None:
+        token = authorization.split(" ", 1)[1].strip()
+        if token:
+            try:
+                decoded = firebase_auth.verify_id_token(token)
+                token_uid = decoded.get("uid")
+            except Exception:
+                raise HTTPException(status_code=401, detail="Invalid or expired authentication token.")
+
+    req_uid = (student_id_param or "").strip()
+    if token_uid:
+        if req_uid and req_uid != token_uid:
+            raise HTTPException(status_code=403, detail="Access denied: cannot access another student's quiz records.")
+        return token_uid
+
+    if not req_uid:
+        raise HTTPException(status_code=400, detail="student_id is required.")
+    return req_uid
+
+
+@app.get("/quizzes/subjects")
+def get_quiz_subjects_status(
+    student_id: Optional[str] = Query(None),
+    subjects: Optional[str] = Query(None, description="Comma-separated subject list override"),
+    authorization: Optional[str] = Header(None),
+):
+    """Returns subject-wise weekly quiz availability and previous-week performance alerts."""
+    resolved_uid = _resolve_student_id(student_id, authorization)
+    load_firestore_guidelines()
+    subj_list = [s.strip() for s in subjects.split(",") if s.strip()] if subjects else None
+    return quiz_engine.get_subjects_overview(student_id=resolved_uid, subjects=subj_list, db=db)
+
+
+@app.get("/quizzes/history")
+def get_quiz_history(
+    student_id: Optional[str] = Query(None),
+    subject_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Returns chronological weekly quiz history strictly for the authenticated student."""
+    resolved_uid = _resolve_student_id(student_id, authorization)
+    return quiz_engine.get_student_history(student_id=resolved_uid, subject=subject_id, db=db)
+
+
+@app.get("/quizzes/{subject_id}/weekly")
+def get_weekly_quiz(
+    subject_id: str,
+    student_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Returns the current Monday-to-Sunday weekly quiz (10 MCQs, correct answers stripped)."""
+    resolved_uid = _resolve_student_id(student_id, authorization)
+    load_firestore_guidelines()
+    return quiz_engine.get_weekly_quiz_for_student(
+        subject=subject_id,
+        student_id=resolved_uid,
+        db=db,
+    )
+
+
+@app.post("/quizzes/{quiz_id}/submit")
+def submit_weekly_quiz(
+    quiz_id: str,
+    payload: QuizSubmissionRequest,
+    authorization: Optional[str] = Header(None),
+):
+    """Validates and grades a student's quiz submission strictly on the backend."""
+    resolved_uid = _resolve_student_id(payload.student_id, authorization)
+    status_code, body = quiz_engine.submit_quiz(
+        quiz_id=quiz_id,
+        student_id=resolved_uid,
+        answers=payload.answers,
+        db=db,
+    )
+    if status_code != 200:
+        return JSONResponse(status_code=status_code, content=body)
+    return {"status": "success", "result": body}
+
+
+@app.get("/quizzes/{subject_id}/previous-result")
+def get_previous_week_quiz_result(
+    subject_id: str,
+    student_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Returns the student's previous-week performance alert and week-before comparison for a subject."""
+    resolved_uid = _resolve_student_id(student_id, authorization)
+    return quiz_engine.get_previous_week_alert(
+        subject=subject_id,
+        student_id=resolved_uid,
+        db=db,
+    )
 
 
 @app.get("/get-guidelines/{subject}")

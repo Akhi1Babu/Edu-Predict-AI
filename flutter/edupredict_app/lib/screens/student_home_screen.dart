@@ -5,8 +5,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import 'prediction_dashboard_screen.dart';
 import 'recommendation_chat_screen.dart';
+import 'quiz_hub_screen.dart';
+import 'quiz_attempt_screen.dart';
 import 'auth_screen.dart';
 import '../services/backend_service.dart';
+import '../services/quiz_service.dart';
 
 class StudentHomeScreen extends StatefulWidget {
   const StudentHomeScreen({super.key});
@@ -47,11 +50,33 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
   int _parentalEducationLevel = 2; // 0=High School, 1=College, 2=Postgraduate
 
   Map<String, dynamic> _allSubjectRecords = {};
+  List<Map<String, dynamic>> _previousQuizAlerts = [];
+  Map<String, dynamic>? _quizOverview;
+  bool _isLoadingQuizzes = false;
 
   @override
   void initState() {
     super.initState();
     _loadInitialData();
+    _loadQuizSummary();
+  }
+
+  Future<void> _loadQuizSummary() async {
+    if (_user == null) return;
+    if (mounted) setState(() => _isLoadingQuizzes = true);
+    try {
+      final overview = await QuizService.fetchSubjectsOverview();
+      if (!mounted) return;
+      setState(() {
+        _quizOverview = overview;
+        _previousQuizAlerts =
+            (overview['previous_week_alerts'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+      });
+    } catch (_) {
+      // Keep silent if backend is waking up; student can tap Weekly Quizzes to retry
+    } finally {
+      if (mounted) setState(() => _isLoadingQuizzes = false);
+    }
   }
 
   Future<void> _loadInitialData() async {
@@ -219,6 +244,16 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
         elevation: 0,
         foregroundColor: Colors.white,
         actions: [
+          IconButton(
+            icon: const Icon(Icons.quiz_outlined),
+            tooltip: 'Weekly Subject Quizzes',
+            onPressed: () async {
+              await Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const QuizHubScreen()),
+              );
+              _loadQuizSummary();
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.settings),
             tooltip: 'Configure Backend Server IP',
@@ -531,7 +566,16 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
 
                         const SizedBox(height: 16),
 
-                        // Form Container Card
+                        // Previous Week Performance Alerts (hidden cleanly if no previous quiz results)
+                        if (_previousQuizAlerts.isNotEmpty) ...[
+                          ..._previousQuizAlerts.map(_buildDashboardQuizAlertCard),
+                          const SizedBox(height: 8),
+                        ],
+
+                        // Weekly Subject Quiz Access Card
+                        _buildWeeklyQuizBanner(),
+
+                        const SizedBox(height: 16),
                         Card(
                           elevation: 8,
                           shadowColor: Colors.black26,
@@ -1024,6 +1068,195 @@ class _StudentHomeScreenState extends State<StudentHomeScreen> {
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(color: Color(0xFF1D61E7), width: 2),
+      ),
+    );
+  }
+
+  Widget _buildDashboardQuizAlertCard(Map<String, dynamic> alert) {
+    final subject = (alert['subject'] ?? '').toString();
+    final status = (alert['status'] ?? '').toString();
+    final category = (alert['category'] ?? '').toString();
+    final prevScore = alert['previous_score'];
+    final total = alert['total_questions'] ?? 10;
+    final message = (alert['message'] ?? '').toString();
+    final comparison = alert['comparison'] as Map<String, dynamic>?;
+
+    final Color catColor = category.toLowerCase() == 'poor'
+        ? const Color(0xFFC62828)
+        : category.toLowerCase() == 'good'
+            ? const Color(0xFFEF6C00)
+            : category.toLowerCase() == 'excellent'
+                ? const Color(0xFF2E7D32)
+                : Colors.blueGrey.shade700;
+
+    final IconData catIcon = category.toLowerCase() == 'poor'
+        ? Icons.warning_amber_rounded
+        : category.toLowerCase() == 'good'
+            ? Icons.thumb_up_alt_rounded
+            : category.toLowerCase() == 'excellent'
+                ? Icons.emoji_events_rounded
+                : Icons.event_busy_rounded;
+
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      elevation: 5,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      color: Colors.white,
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border(left: BorderSide(color: catColor, width: 5)),
+        ),
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(catIcon, color: catColor, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Last Week Quiz: $subject',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF154486),
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: catColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    status == 'completed' && prevScore != null ? '$prevScore/$total • $category' : category,
+                    style: TextStyle(color: catColor, fontWeight: FontWeight.bold, fontSize: 11.5),
+                  ),
+                ),
+              ],
+            ),
+            if (message.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                message,
+                style: const TextStyle(fontSize: 12.5, height: 1.35, color: Color(0xFF102A43)),
+              ),
+            ],
+            if (comparison != null && comparison['summary'] != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                comparison['summary'].toString(),
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: catColor),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWeeklyQuizBanner() {
+    final subjectCards = (_quizOverview?['subjects'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    final currentCard = subjectCards.where((c) => c['subject'] == _selectedSubject).firstOrNull;
+    final weekId = (_quizOverview?['current_week']?['week_id'] ?? 'This Week').toString();
+    final attempted = currentCard?['attempted'] == true;
+    final score = currentCard?['score'];
+    final cat = (currentCard?['category'] ?? '').toString();
+
+    return Card(
+      elevation: 6,
+      shadowColor: Colors.black26,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.quiz_rounded, color: Color(0xFF154486), size: 24),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Weekly Subject Quiz',
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold, color: Color(0xFF154486)),
+                      ),
+                      Text(
+                        attempted
+                            ? '$_selectedSubject ($weekId): Completed • $score/10 ($cat)'
+                            : '$_selectedSubject ($weekId): 10 MCQs ready',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: attempted ? Colors.green.shade700 : Colors.grey.shade700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_isLoadingQuizzes)
+                  const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF154486),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                    ),
+                    icon: Icon(attempted ? Icons.visibility_outlined : Icons.play_arrow_rounded, size: 18),
+                    label: Text(
+                      attempted ? 'View Quiz Result' : 'Start Weekly Quiz',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => QuizAttemptScreen(subject: _selectedSubject),
+                        ),
+                      );
+                      _loadQuizSummary();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF154486),
+                      side: const BorderSide(color: Color(0xFF154486)),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                    ),
+                    icon: const Icon(Icons.dashboard_customize_outlined, size: 17),
+                    label: const Text(
+                      'All Quizzes',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const QuizHubScreen()),
+                      );
+                      _loadQuizSummary();
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
