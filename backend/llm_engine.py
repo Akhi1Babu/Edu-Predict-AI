@@ -102,7 +102,7 @@ def synthesize_recommendations_with_gemini(
     predicted_score: float,
     retrieved_chunks: List[str],
     num_recommendations: int = 3,
-    timeout_seconds: float = 12.0,
+    timeout_seconds: float = 18.0,
 ) -> Optional[List[str]]:
     """
     Calls Gemini API with retrieved RAG chunks and student metrics to generate
@@ -149,11 +149,13 @@ def synthesize_recommendations_with_gemini(
             candidate_models.append(m)
 
     discovered_already = False
+    current_model: Optional[str] = None
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
             idx = 0
             while idx < len(candidate_models):
                 model_name = candidate_models[idx]
+                current_model = model_name
                 idx += 1
 
                 gen_config = {
@@ -171,7 +173,7 @@ def synthesize_recommendations_with_gemini(
                         "required": ["recommendations"],
                     },
                 }
-                if "2.5" in model_name:
+                if "2.5-flash" in model_name:
                     gen_config["thinkingConfig"] = {"thinkingBudget": 0}
 
                 payload = {
@@ -248,8 +250,8 @@ def synthesize_recommendations_with_gemini(
                 _LAST_LLM_STATUS = {"active": False, "model": model_name, "detail": "empty_cleaned_list"}
                 return None
     except Exception as e:
-        _LAST_LLM_STATUS = {"active": False, "model": _CACHED_WORKING_MODEL, "detail": f"exception: {e}"}
-        print(f"[LLM Engine] Gemini synthesis error: {e}")
+        _LAST_LLM_STATUS = {"active": False, "model": current_model or _CACHED_WORKING_MODEL, "detail": f"exception: {e}"}
+        print(f"[LLM Engine] Gemini synthesis error ({current_model}): {e}")
         return None
 
     return None

@@ -13,6 +13,7 @@ from recommendation_engine import generate_recommendations
 from rag_engine import index_document_text, parse_pdf_bytes, _SUBJECT_CHUNKS, _normalize_subject
 from vector_store import vector_store
 from llm_engine import is_gemini_configured, get_last_llm_status
+from embedding_engine import is_neural_embedding_configured, get_last_embedding_status
 
 # Firebase Admin Imports
 try:
@@ -178,6 +179,7 @@ def root():
         "preprocessor_loaded": preprocessor is not None,
         "firebase_connected": db is not None,
         "llm_synthesis_enabled": is_gemini_configured(),
+        "neural_embeddings_enabled": is_neural_embedding_configured(),
         "supported_subjects": SUBJECT_LIST
     }
 
@@ -205,6 +207,7 @@ def predict_exam_score(student: StudentInput):
         "predicted_exam_score": predicted_score,
         "recommendations": recommendations,
         "llm_status": get_last_llm_status(),
+        "retrieval_info": vector_store.get_last_search_info(),
         "student_summary": {
             "attendance": student_dict["Attendance"],
             "hours_studied": student_dict["Hours_Studied"],
@@ -464,13 +467,20 @@ async def upload_guidelines_pdf(
 
 @app.get("/vector-store/status")
 def get_vector_store_status():
-    """Returns vector database status, indexing metrics, and list of supported subjects."""
+    """Returns hybrid vector database status, neural embedding metrics, and indexed subjects."""
     indexed_subjects = list(set(d.get("subject") for d in vector_store.documents if d.get("subject")))
+    neural_docs = [d for d in vector_store.documents if d.get("neural_vector")]
+    neural_dims = len(neural_docs[0]["neural_vector"]) if neural_docs else 0
     return {
         "status": "online",
-        "engine": "Persistent Dense Vector Store + MMR + Gemini LLM Synthesis",
+        "engine": "Hybrid Retrieval (Gemini Neural Embeddings + BM25/TF-IDF + RRF + MMR) + Gemini LLM Synthesis",
         "llm_synthesis_enabled": is_gemini_configured(),
+        "neural_embeddings_enabled": is_neural_embedding_configured(),
+        "neural_indexed_vectors": len(neural_docs),
+        "neural_dimensions": neural_dims,
+        "last_embedding_status": get_last_embedding_status(),
         "last_llm_status": get_last_llm_status(),
+        "last_retrieval_info": vector_store.get_last_search_info(),
         "total_indexed_vectors": len(vector_store.documents),
         "vocabulary_dimensions": len(vector_store._vocabulary),
         "indexed_subjects": indexed_subjects,

@@ -1,19 +1,29 @@
 """
-EduPredict AI - Persistent Vector Store & PDF Ingestion Engine
+EduPredict AI - Persistent Hybrid Vector Store & PDF Ingestion Engine
 Handles:
 1. PDF document parsing and text extraction using pypdf.
-2. Intelligent chunking with metadata header filtering and chunk overlaps.
-3. Dense vector embeddings (L2-normalized semantic feature vectors).
-4. Persistent on-disk vector storage with subject isolation and cosine similarity retrieval.
+2. Paragraph-aware chunking with metadata/header filtering.
+3. Dual embeddings: Neural Semantic Embeddings (`gemini-embedding-001`) + Sublinear TF-IDF & BM25.
+4. Hybrid Retrieval combining Keyword (BM25 + TF-IDF) and Neural Semantic Search via
+   Reciprocal Rank Fusion (RRF), weighted fusion, Score Consistency, and MMR Diversity.
 """
 
 import os
 import io
 import re
 import json
+import hashlib
 import numpy as np
 from datetime import datetime
 from typing import List, Dict, Any, Optional
+
+from embedding_engine import (
+    embed_texts,
+    embed_query,
+    is_neural_embedding_configured,
+    get_last_embedding_status,
+    DEFAULT_EMBEDDING_DIM,
+)
 
 try:
     # pyrefly: ignore [missing-import]
@@ -57,11 +67,18 @@ class VectorStore:
         self.storage_path = storage_path
         os.makedirs(os.path.dirname(self.storage_path), exist_ok=True)
         
-        # In-memory index: list of dicts with {id, subject, text, vector, metadata}
+        # In-memory index: list of dicts with {id, subject, text, vector, neural_vector, metadata}
         self.documents: List[Dict[str, Any]] = []
         self._vocabulary: Dict[str, int] = {}
         self._idf: Dict[str, float] = {}
+        self._subject_hashes: Dict[str, str] = {}
+        self._last_search_info: Dict[str, Any] = {
+            "retrieval_mode": "hybrid_neural_bm25" if is_neural_embedding_configured() else "lexical_bm25_tfidf",
+            "neural_embeddings_enabled": is_neural_embedding_configured(),
+        }
         self.load()
+        if self.documents and is_neural_embedding_configured():
+            self.ensure_neural_embeddings()
 
     def parse_pdf(self, pdf_bytes: bytes) -> str:
         """Extracts text from PDF bytes page-by-page."""
@@ -160,17 +177,53 @@ class VectorStore:
         return chunks if chunks else [c.strip() for c in raw_lines if is_valid_chunk(c)]
 
     def _tokenize(self, text: str) -> List[str]:
-        """Basic alphanumeric unigram and bigram tokenization."""
-        words = re.findall(r'\b[a-zA-Z]{3,}\b', text.lower())
-        # Filter common stopwords
+        """Alphanumeric unigram and bigram tokenization preserving syllabus codes and numbers."""
+        words = re.findall(r'\b[a-zA-Z0-9]{2,}\b', text.lower())
         stopwords = {
             'the', 'and', 'for', 'that', 'this', 'with', 'from', 'have', 'were',
             'which', 'will', 'are', 'should', 'must', 'can', 'has', 'had', 'been',
-            'into', 'then', 'them', 'they', 'what', 'when', 'where', 'who', 'how'
+            'into', 'then', 'them', 'they', 'what', 'when', 'where', 'who', 'how',
+            'to', 'of', 'in', 'on', 'at', 'by', 'or', 'an', 'as', 'is', 'be'
         }
         filtered = [w for w in words if w not in stopwords]
         bigrams = [f"{filtered[i]}_{filtered[i+1]}" for i in range(len(filtered)-1)]
         return filtered + bigrams
+
+    @staticmethod
+    def _compute_text_hash(text: str) -> str:
+        return hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+    def _compute_neural_batches(self, texts: List[str], batch_size: int = 50) -> Optional[List[List[float]]]:
+        """Batch-embeds document chunks via Gemini Neural Embeddings API."""
+        if not texts or not is_neural_embedding_configured():
+            return None
+        all_vecs: List[List[float]] = []
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start:start + batch_size]
+            vecs = embed_texts(batch, task_type="RETRIEVAL_DOCUMENT", output_dim=DEFAULT_EMBEDDING_DIM)
+            if vecs is None or len(vecs) != len(batch):
+                return None
+            all_vecs.extend(vecs)
+        return all_vecs
+
+    def ensure_neural_embeddings(self, target_docs: Optional[List[Dict[str, Any]]] = None) -> int:
+        """Backfills neural embeddings for any chunks missing them when Gemini API key is configured."""
+        if not is_neural_embedding_configured():
+            return 0
+        docs_to_check = target_docs if target_docs is not None else self.documents
+        missing_docs = [d for d in docs_to_check if not d.get("neural_vector")]
+        if not missing_docs:
+            return 0
+
+        vecs = self._compute_neural_batches([d["text"] for d in missing_docs])
+        if not vecs:
+            return 0
+
+        for doc, n_vec in zip(missing_docs, vecs):
+            doc["neural_vector"] = n_vec
+        self.save()
+        print(f"[VectorStore] Backfilled {len(missing_docs)} neural embeddings ({len(vecs[0])}d).")
+        return len(missing_docs)
 
     def _build_vocab_and_idf(self):
         """Builds vocabulary and inverse document frequency (IDF) weights across all stored chunks."""
@@ -219,9 +272,17 @@ class VectorStore:
 
     def add_document(self, subject: str, text: str, source_filename: str = "manual_entry", append: bool = False) -> int:
         """
-        Chunks text, indexes vectors, and saves to persistent store.
-        Replaces existing custom chunks for this subject unless append=True.
+        Chunks text, computes TF-IDF + Neural Embeddings, and saves to persistent store.
+        Skips redundant re-indexing when content for a subject is unchanged.
         """
+        text_hash = self._compute_text_hash(text)
+        if not append and self._subject_hashes.get(subject) == text_hash:
+            existing_subj_docs = [d for d in self.documents if d.get("subject") == subject]
+            if existing_subj_docs:
+                if is_neural_embedding_configured():
+                    self.ensure_neural_embeddings(existing_subj_docs)
+                return len(existing_subj_docs)
+
         chunks = self.chunk_text(text)
         if not chunks:
             return 0
@@ -234,7 +295,7 @@ class VectorStore:
             existing_texts = {d.get("text") for d in self.documents if d.get("subject") == subject}
 
         timestamp = datetime.utcnow().isoformat()
-        added_count = 0
+        new_docs: List[Dict[str, Any]] = []
         for i, chunk in enumerate(chunks):
             if chunk in existing_texts:
                 continue
@@ -249,17 +310,33 @@ class VectorStore:
                     "created_at": timestamp
                 }
             }
-            self.documents.append(doc_entry)
-            added_count += 1
+            new_docs.append(doc_entry)
 
-        # Re-compute vocabulary, IDF, and update embeddings for all documents
+        if not new_docs:
+            return 0
+
+        # Compute neural embeddings for the newly added chunks (if Gemini key configured)
+        neural_vecs = self._compute_neural_batches([d["text"] for d in new_docs])
+        if neural_vecs:
+            for d, n_vec in zip(new_docs, neural_vecs):
+                d["neural_vector"] = n_vec
+
+        self.documents.extend(new_docs)
+
+        # Re-compute TF-IDF vocabulary, IDF, and lexical vectors across all documents
         self._build_vocab_and_idf()
         for doc in self.documents:
             doc["vector"] = self._embed(doc["text"])
 
+        if not append:
+            self._subject_hashes[subject] = text_hash
+        else:
+            self._subject_hashes.pop(subject, None)
+
         self.save()
-        print(f"[VectorStore] Indexed {added_count} chunks for '{subject}' (Source: {source_filename}, append={append}).")
-        return added_count
+        neural_tag = f", neural={len(neural_vecs[0])}d" if neural_vecs else ", neural=offline"
+        print(f"[VectorStore] Indexed {len(new_docs)} chunks for '{subject}' (Source: {source_filename}, append={append}{neural_tag}).")
+        return len(new_docs)
 
     def ingest_pdf(self, subject: str, pdf_bytes: bytes, filename: str = "curriculum.pdf", append: bool = False) -> Dict[str, Any]:
         """Full pipeline: PDF ingestion -> Text extraction -> Chunking -> Vector embedding -> Storage."""
@@ -274,42 +351,173 @@ class VectorStore:
             "extracted_text": raw_text
         }
 
-    def search(self, subject: str, query_text: str, predicted_score: float = 75.0, top_k: int = 3) -> List[str]:
+    @staticmethod
+    def _min_max_norm(scores: List[float]) -> List[float]:
+        if not scores:
+            return []
+        lo, hi = min(scores), max(scores)
+        if hi - lo < 1e-9:
+            return [1.0 if hi > 0 else 0.0 for _ in scores]
+        return [(s - lo) / (hi - lo) for s in scores]
+
+    def _compute_bm25_scores(self, query_text: str, docs: List[Dict[str, Any]], k1: float = 1.5, b: float = 0.75) -> List[float]:
+        """Computes Okapi BM25 lexical relevance scores across `docs`."""
+        q_tokens = self._tokenize(query_text)
+        if not q_tokens or not docs:
+            return [0.0] * len(docs)
+
+        doc_tokens_list = [self._tokenize(d["text"]) for d in docs]
+        n_docs = len(docs)
+        avgdl = sum(len(t) for t in doc_tokens_list) / max(n_docs, 1)
+        if avgdl <= 0:
+            return [0.0] * len(docs)
+
+        # Document frequency across subject subset
+        df: Dict[str, int] = {}
+        for tokens in doc_tokens_list:
+            for term in set(tokens):
+                df[term] = df.get(term, 0) + 1
+
+        q_unique = list(dict.fromkeys(q_tokens))
+        scores: List[float] = []
+        for tokens in doc_tokens_list:
+            dl = len(tokens)
+            tf_map: Dict[str, int] = {}
+            for t in tokens:
+                tf_map[t] = tf_map.get(t, 0) + 1
+
+            doc_score = 0.0
+            for term in q_unique:
+                tf = tf_map.get(term, 0)
+                if tf == 0:
+                    continue
+                n_qi = df.get(term, 0)
+                idf = float(np.log(((n_docs - n_qi + 0.5) / (n_qi + 0.5)) + 1.0))
+                denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
+                doc_score += idf * ((tf * (k1 + 1.0)) / denom)
+            scores.append(doc_score)
+        return scores
+
+    def get_last_search_info(self) -> Dict[str, Any]:
+        """Returns hybrid retrieval diagnostics from the most recent search."""
+        return dict(self._last_search_info)
+
+    def search(
+        self,
+        subject: str,
+        query_text: str,
+        predicted_score: float = 75.0,
+        top_k: int = 3,
+        semantic_query: Optional[str] = None,
+        semantic_weight: float = 0.60,
+        keyword_weight: float = 0.40,
+    ) -> List[str]:
         """
-        Cosine similarity search with Maximal Marginal Relevance (MMR) diversity
-        so returned recommendations cover distinct topics rather than fragments of one point.
+        True Hybrid Retrieval: combines Keyword Search (BM25 + TF-IDF Cosine)
+        and Neural Semantic Search (Gemini Embeddings Cosine Similarity) via
+        Reciprocal Rank Fusion (RRF) + Weighted Score Fusion + MMR Diversity.
         """
         subject_docs = [d for d in self.documents if d.get("subject") == subject]
         if not subject_docs:
-            # Fallback to any documents if subject has none
             subject_docs = self.documents
 
         if not subject_docs:
+            self._last_search_info = {"retrieval_mode": "empty", "neural_active": False}
             return []
 
-        query_vec = np.array(self._embed(query_text), dtype=np.float32)
-        if len(query_vec) == 0 or np.linalg.norm(query_vec) == 0:
-            return [d["text"] for d in subject_docs[:top_k]]
+        # Ensure chunks have neural embeddings if Gemini API key is configured
+        if is_neural_embedding_configured():
+            self.ensure_neural_embeddings(subject_docs)
 
-        candidates = []
+        # 1. Keyword Signals: Okapi BM25 + Sublinear TF-IDF Cosine
+        bm25_raw = self._compute_bm25_scores(query_text, subject_docs)
+        bm25_norm = self._min_max_norm(bm25_raw)
+
+        query_tfidf = np.array(self._embed(query_text), dtype=np.float32)
+        tfidf_raw: List[float] = []
+        tfidf_vecs: List[np.ndarray] = []
         for doc in subject_docs:
-            doc_vec = np.array(doc.get("vector") or [], dtype=np.float32)
-            if len(doc_vec) == len(query_vec) and np.linalg.norm(doc_vec) > 0:
-                similarity = float(np.dot(query_vec, doc_vec))
+            dv = np.array(doc.get("vector") or [], dtype=np.float32)
+            if len(query_tfidf) > 0 and len(dv) == len(query_tfidf) and np.linalg.norm(dv) > 0:
+                tfidf_raw.append(float(np.dot(query_tfidf, dv)))
+                tfidf_vecs.append(dv)
             else:
-                similarity = 0.0
-                doc_vec = np.zeros_like(query_vec)
-            candidates.append((similarity, doc["text"], doc_vec))
+                tfidf_raw.append(0.0)
+                tfidf_vecs.append(np.zeros(max(len(query_tfidf), 1), dtype=np.float32))
+        tfidf_norm = self._min_max_norm(tfidf_raw)
 
-        # Sort descending by query cosine similarity
+        keyword_scores = [
+            (0.65 * b) + (0.35 * t) for b, t in zip(bm25_norm, tfidf_norm)
+        ]
+
+        # 2. Neural Semantic Signal: Gemini Embeddings Cosine Similarity
+        neural_query_vec = None
+        if is_neural_embedding_configured() and any(d.get("neural_vector") for d in subject_docs):
+            nq = embed_query(semantic_query or query_text, output_dim=DEFAULT_EMBEDDING_DIM)
+            if nq:
+                neural_query_vec = np.array(nq, dtype=np.float32)
+
+        neural_raw: List[float] = [0.0] * len(subject_docs)
+        neural_vecs: List[Optional[np.ndarray]] = [None] * len(subject_docs)
+        neural_active = False
+
+        if neural_query_vec is not None and np.linalg.norm(neural_query_vec) > 0:
+            valid_neural = 0
+            for i, doc in enumerate(subject_docs):
+                nv_list = doc.get("neural_vector")
+                if nv_list and len(nv_list) == len(neural_query_vec):
+                    nv = np.array(nv_list, dtype=np.float32)
+                    if np.linalg.norm(nv) > 0:
+                        neural_raw[i] = float(np.dot(neural_query_vec, nv))
+                        neural_vecs[i] = nv
+                        valid_neural += 1
+            neural_active = valid_neural > 0
+
+        neural_norm = self._min_max_norm(neural_raw) if neural_active else [0.0] * len(subject_docs)
+
+        # 3. Hybrid Fusion: Reciprocal Rank Fusion (RRF, k=60) + Weighted Linear Fusion
+        kw_order = sorted(range(len(subject_docs)), key=lambda i: keyword_scores[i], reverse=True)
+        kw_rank = {idx: rank + 1 for rank, idx in enumerate(kw_order)}
+
+        if neural_active:
+            sem_order = sorted(range(len(subject_docs)), key=lambda i: neural_raw[i], reverse=True)
+            sem_rank = {idx: rank + 1 for rank, idx in enumerate(sem_order)}
+            rrf_k = 60.0
+            rrf_raw = [
+                (semantic_weight / (rrf_k + sem_rank[i])) + (keyword_weight / (rrf_k + kw_rank[i]))
+                for i in range(len(subject_docs))
+            ]
+            rrf_norm = self._min_max_norm(rrf_raw)
+            hybrid_scores = [
+                0.50 * rrf_norm[i] + 0.50 * ((semantic_weight * neural_norm[i]) + (keyword_weight * keyword_scores[i]))
+                for i in range(len(subject_docs))
+            ]
+            retrieval_mode = "hybrid_neural_bm25_rrf"
+        else:
+            hybrid_scores = keyword_scores
+            retrieval_mode = "lexical_bm25_tfidf"
+
+        # Assemble candidates with representation vector for MMR diversity
+        candidates = []
+        for i, doc in enumerate(subject_docs):
+            mmr_vec = neural_vecs[i] if (neural_active and neural_vecs[i] is not None) else tfidf_vecs[i]
+            candidates.append((
+                hybrid_scores[i],
+                doc["text"],
+                mmr_vec,
+                neural_raw[i],
+                keyword_scores[i],
+            ))
+
         candidates.sort(key=lambda x: x[0], reverse=True)
 
         consistent = [c for c in candidates if self._is_consistent_with_score(c[1], predicted_score)]
         pool = consistent if len(consistent) >= top_k else candidates
 
-        # MMR greedy selection (lambda=0.7 relevance, 0.3 diversity) + duplicate suppression
+        # 4. MMR greedy selection (lambda=0.7 relevance, 0.3 diversity)
         selected_texts: List[str] = []
         selected_vecs: List[np.ndarray] = []
+        selected_debug: List[Dict[str, Any]] = []
         remaining = list(pool)
 
         while remaining and len(selected_texts) < top_k:
@@ -318,12 +526,14 @@ class VectorStore:
             else:
                 best_idx = 0
                 best_mmr = float("-inf")
-                for idx, (q_sim, text, vec) in enumerate(remaining):
-                    max_dup_sim = max(float(np.dot(vec, sv)) for sv in selected_vecs)
-                    # Penalize near-duplicate chunks heavily
-                    mmr_score = (0.7 * q_sim) - (0.3 * max_dup_sim)
-                    if max_dup_sim > 0.65:
-                        mmr_score -= 0.5
+                for idx, (h_sim, text, vec, _, _) in enumerate(remaining):
+                    max_dup_sim = max(
+                        float(np.dot(vec, sv)) if len(vec) == len(sv) and len(vec) > 0 else 0.0
+                        for sv in selected_vecs
+                    )
+                    mmr_score = (0.7 * h_sim) - (0.3 * max_dup_sim)
+                    if max_dup_sim > 0.72:
+                        mmr_score -= 0.4
                     if mmr_score > best_mmr:
                         best_mmr = mmr_score
                         best_idx = idx
@@ -332,7 +542,21 @@ class VectorStore:
             if best[1] not in selected_texts:
                 selected_texts.append(best[1])
                 selected_vecs.append(best[2])
+                selected_debug.append({
+                    "hybrid_score": round(best[0], 4),
+                    "neural_cosine": round(best[3], 4),
+                    "keyword_score": round(best[4], 4),
+                    "preview": best[1][:80],
+                })
 
+        self._last_search_info = {
+            "retrieval_mode": retrieval_mode,
+            "neural_active": neural_active,
+            "embedding_status": get_last_embedding_status(),
+            "candidates_evaluated": len(subject_docs),
+            "weights": {"semantic": semantic_weight, "keyword": keyword_weight},
+            "selected_matches": selected_debug,
+        }
         return selected_texts
 
     def _is_consistent_with_score(self, chunk: str, score: float) -> bool:
@@ -355,25 +579,27 @@ class VectorStore:
         return True
 
     def save(self):
-        """Persists the vector store to disk as JSON."""
+        """Persists the hybrid vector store (TF-IDF + neural embeddings) to disk as compact JSON."""
         data = {
-            "version": "1.0",
+            "version": "2.0",
             "updated_at": datetime.utcnow().isoformat(),
+            "subject_hashes": self._subject_hashes,
             "vocabulary": self._vocabulary,
             "idf": self._idf,
             "documents": self.documents
         }
         with open(self.storage_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
 
     def load(self):
-        """Loads persistent vectors and vocabulary from disk if present."""
+        """Loads persistent vectors, hashes, and vocabulary from disk if present."""
         if os.path.exists(self.storage_path):
             try:
                 with open(self.storage_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     self._vocabulary = data.get("vocabulary", {})
                     self._idf = data.get("idf", {})
+                    self._subject_hashes = data.get("subject_hashes", {})
                     self.documents = data.get("documents", [])
                 print(f"[VectorStore] Loaded {len(self.documents)} vectors from {self.storage_path}.")
             except Exception as e:

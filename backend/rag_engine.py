@@ -228,43 +228,65 @@ def retrieve_university_guidelines(subject: str, student_data: dict, predicted_s
     disability = int(student_data.get("Learning_Disabilities") if student_data.get("Learning_Disabilities") is not None else student_data.get("learningDisabilities") or 0)
     income = int(student_data.get("Family_Income") if student_data.get("Family_Income") is not None else student_data.get("familyIncome") or 1)
 
-    # Construct rich semantic search query representing student's specific academic deficits
+    # Construct rich keyword query (BM25 + TF-IDF) AND natural-language semantic query (Neural Embeddings)
     query_parts = []
+    semantic_clauses = [
+        f"University curriculum guidelines and academic recommendations for {norm_subj}.",
+        f"Predicted exam score is {predicted_score:.1f} percent.",
+    ]
 
     if predicted_score < 60:
         query_parts.append("remedial foundation core basics rebuild concept gaps prerequisite tutoring peer study missed exam recovery linear data structures")
+        semantic_clauses.append("Student is at risk and needs foundational syllabus recovery, prerequisite concept review, and remedial tutoring.")
         if attendance < 80:
             query_parts.append("attendance deficits low academic exam performance mandatory weekly remedial makeup labs practical compliance workbooks catch up")
+            semantic_clauses.append(f"Student has low attendance ({attendance:.0f}%) with low academic performance and needs mandatory makeup labs and compliance recovery.")
     elif predicted_score < 75:
         query_parts.append("core fundamentals practice exercises structured revision problem solving exam question banks mock coding")
+        semantic_clauses.append("Student has average developing performance and needs structured revision of intermediate syllabus topics and problem sets.")
         if attendance < 80:
             query_parts.append("attendance lab practical deficit missed exercises peer tutoring compliance catch up")
+            semantic_clauses.append(f"Student has missed classes ({attendance:.0f}% attendance) and needs lab worksheet catch-up and peer tutoring.")
     else:
         query_parts.append("advanced honors complex optimization competitive mastery architectural patterns dynamic programming contest")
+        semantic_clauses.append("Student is high-performing and ready for advanced honors extensions, competitive mastery, and complex optimization.")
         if attendance < 80:
             query_parts.append("accelerated high-scoring attendance deficits alternative laboratory credits independent capstone peer mentors practical")
+            semantic_clauses.append(f"Although attendance is low ({attendance:.0f}%), student has high scores and qualifies for independent capstone credits or peer mentoring.")
 
     if hours < 14:
         query_parts.append("study hours weekly timed sessions dedicated problem sets practice discipline pomodoro sprints")
+        semantic_clauses.append(f"Weekly study time is insufficient ({hours:.1f} hours/week); needs timed coding sprints and daily study discipline.")
 
     if prev_score < 70:
         query_parts.append("prerequisite modules fundamental concepts review previous semester gaps discrete mathematics")
+        semantic_clauses.append(f"Previous semester score was weak ({prev_score:.1f}%); needs prerequisite concept review from prior modules.")
 
     if resources == 0:
         query_parts.append("limited access resources offline compiler campus library textbook reserves workbooks open lab")
+        semantic_clauses.append("Student lacks home study equipment or digital access and needs campus library textbooks and offline open computer labs.")
 
     if disability == 1:
         query_parts.append("learning disabilities visual algorithm animations pseudo-code breakdowns structured accommodations")
+        semantic_clauses.append("Student has learning disabilities and benefits from visual algorithm animations, step-by-step trace tables, and structured accommodations.")
 
     if income == 0:
         query_parts.append("free open source fee waived community borrowing")
+        semantic_clauses.append("Student has financial constraints and needs free open-source materials or fee-waived book borrowing.")
 
     query_str = " ".join(query_parts) if query_parts else "core fundamentals practice exercises structured revision problem solving"
+    semantic_query = " ".join(semantic_clauses)
 
-    # Query persistent VectorStore first (includes MMR diversity + score consistency)
+    # Query persistent Hybrid VectorStore first (BM25 + TF-IDF + Gemini Neural Embeddings fused via RRF + MMR)
     try:
         from vector_store import vector_store
-        vs_results = vector_store.search(norm_subj, query_str, predicted_score=predicted_score, top_k=top_k)
+        vs_results = vector_store.search(
+            norm_subj,
+            query_str,
+            predicted_score=predicted_score,
+            top_k=top_k,
+            semantic_query=semantic_query,
+        )
         if vs_results:
             return vs_results
     except Exception as vs_err:
